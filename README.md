@@ -52,32 +52,33 @@ docker compose up -d --build
 
 ---
 
-## CI/CD y Despliegue en Servidor (GitHub Actions + GHCR + SSH)
+## CI/CD y Despliegue en Servidor (GitHub Actions + GHCR + Tailscale SSH)
 
-El flujo [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) ejecuta automáticamente en cada `push` a `main`:
+El flujo [.github/workflows/deploy.yml](.github/workflows/deploy.yml) ejecuta automáticamente en cada `push` a `main`:
 1. **Pruebas Backend (`pytest`)** y **Build Frontend (`npm run build`)**.
 2. **Build multi-arquitectura (`linux/arm64`, `linux/amd64`)** publicado en `ghcr.io/smokepythoncl/home-library:latest`.
-3. **Despliegue automático por SSH** en el servidor usando [docker-compose.prod.yml](docker-compose.prod.yml).
+3. **Despliegue automático por Tailscale SSH** (`100.68.42.14`) copiando [docker-compose.prod.yml](docker-compose.prod.yml) (configurado con `network_mode: host` para Docker `--bridge=none` en el Edge 50 Pro).
 
 ### Configuración inicial en el servidor
 
 ```bash
 mkdir -p ~/home-library && cd ~/home-library
-# Copia docker-compose.prod.yml y .env.example (renombrado a .env con tu SECRET_KEY)
-docker compose -f docker-compose.prod.yml up -d
+# Crea .env basado en .env.example con SECRET_KEY, PORT (ej. 8080) y CLOUDFLARE_TUNNEL_TOKEN
 ```
 
-> Si el paquete en GHCR es privado, ejecuta `docker login ghcr.io` una sola vez en el servidor.
+> En **Cloudflare Zero Trust → Tunnels → Public Hostname**, apunta el servicio a `HTTP` → `127.0.0.1:8080` (o el puerto definido en `PORT` en `.env`), ya que el Edge 50 Pro usa `network_mode: host`.
 
 ### Secrets en GitHub (`Settings > Secrets and variables > Actions`)
 
 | Secret | Descripción | Requerido |
 | :--- | :--- | :--- |
-| `SSH_HOST` | IP o dominio del servidor (o IP Tailscale) | Sí (para deploy automático) |
-| `SSH_USER` | Usuario SSH en el servidor | Sí (para deploy automático) |
-| `SSH_PRIVATE_KEY` | Llave privada SSH autorizada en `~/.ssh/authorized_keys` del servidor | Sí (para deploy automático) |
+| `TS_OAUTH_CLIENT_ID` | Client ID OAuth de Tailscale (`tag:ci`) | Sí |
+| `TS_OAUTH_SECRET` | Secret OAuth de Tailscale | Sí |
+| `SSH_HOST` | IP Tailscale del servidor (por defecto `100.68.42.14`) | Opcional |
+| `SSH_USER` | Usuario SSH en el servidor | Sí |
+| `SSH_KEY` | Llave privada SSH autorizada en el servidor | Sí |
 | `SSH_PORT` | Puerto SSH (por defecto `22`) | Opcional |
-| `DEPLOY_PATH` | Carpeta en el servidor con `docker-compose.prod.yml` (por defecto `~/home-library`) | Opcional |
+| `DEPLOY_PATH` | Carpeta en el servidor (ej. `/home/usuario/home-library`) | Sí |
 
 ---
 

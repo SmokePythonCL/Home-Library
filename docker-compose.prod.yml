@@ -3,19 +3,19 @@ services:
     image: ghcr.io/smokepythoncl/home-library:latest
     container_name: libreria-digital
     restart: unless-stopped
-    ports:
-      - "${PORT:-8080}:8000"
+    network_mode: host
     env_file:
       - .env
     environment:
       - DATA_DIR=/data
       - STATIC_DIR=/app/static
+    command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
     volumes:
       - ./data:/data
     # Descomenta para limitar RAM en dispositivos como Edge 50 Pro:
     # mem_limit: 1g
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:${PORT:-8080}/api/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -25,6 +25,7 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: libreria-cloudflared
     restart: unless-stopped
+    network_mode: host
     command: tunnel --no-autoupdate run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}

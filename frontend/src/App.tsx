@@ -1,0 +1,62 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { BookDetailPage } from './pages/BookDetailPage';
+import { CatalogPage } from './pages/CatalogPage';
+import { ImportExportPage } from './pages/ImportExportPage';
+import { LoansPage } from './pages/LoansPage';
+import { LoginPage } from './pages/LoginPage';
+import { ScanPage } from './pages/ScanPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SetupPage } from './pages/SetupPage';
+import { ShelvesPage } from './pages/ShelvesPage';
+
+function AppRoutes() {
+  const { user, needsSetup, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-sm text-[var(--ink-muted)]">
+        Cargando librería...
+      </div>
+    );
+  }
+
+  if (needsSetup) {
+    return <SetupPage />;
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<CatalogPage />} />
+        <Route path="/scan" element={<ScanPage />} />
+        <Route path="/books/:id" element={<BookDetailPage />} />
+        <Route path="/loans" element={<LoansPage />} />
+        <Route path="/shelves" element={<ShelvesPage />} />
+        <Route path="/import-export" element={<ImportExportPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
+}
+
+export function App() {
+  return (
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AuthProvider>
+    </ThemeProvider>
+  );
+}
+
+export default App;

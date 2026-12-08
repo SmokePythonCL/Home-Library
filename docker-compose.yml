@@ -1,0 +1,22 @@
+services:
+  libreria:
+    build: .
+    container_name: libreria-digital
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8000"
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/data
+      - STATIC_DIR=/app/static
+    volumes:
+      - ./data:/data
+    # Descomenta para limitar RAM en dispositivos como Edge 50 Pro:
+    # mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

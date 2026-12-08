@@ -1,0 +1,196 @@
+from datetime import date, datetime
+import json
+
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="member")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    reading_logs: Mapped[list["ReadingLog"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class Location(Base):
+    __tablename__ = "locations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    room: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    shelf: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    copies: Mapped[list["Copy"]] = relationship(back_populates="location")
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    color: Mapped[str] = mapped_column(String(20), nullable=False, default="#B4533C")
+
+    book_links: Mapped[list["BookTag"]] = relationship(
+        back_populates="tag", cascade="all, delete-orphan"
+    )
+
+
+class Book(Base):
+    __tablename__ = "books"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    isbn13: Mapped[str | None] = mapped_column(String(13), unique=True, nullable=True, index=True)
+    isbn10: Mapped[str | None] = mapped_column(String(10), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    subtitle: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    authors_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    publisher: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    published_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    language: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    categories_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    cover_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    copies: Mapped[list["Copy"]] = relationship(
+        back_populates="book", cascade="all, delete-orphan", order_by="Copy.copy_number"
+    )
+    book_tags: Mapped[list["BookTag"]] = relationship(
+        back_populates="book", cascade="all, delete-orphan"
+    )
+    reading_logs: Mapped[list["ReadingLog"]] = relationship(
+        back_populates="book", cascade="all, delete-orphan"
+    )
+
+    @property
+    def authors(self) -> list[str]:
+        try:
+            data = json.loads(self.authors_json or "[]")
+            return [str(a) for a in data] if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    @authors.setter
+    def authors(self, value: list[str]) -> None:
+        self.authors_json = json.dumps([str(a).strip() for a in value if str(a).strip()], ensure_ascii=False)
+
+    @property
+    def categories(self) -> list[str]:
+        try:
+            data = json.loads(self.categories_json or "[]")
+            return [str(c) for c in data] if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    @categories.setter
+    def categories(self, value: list[str]) -> None:
+        self.categories_json = json.dumps([str(c).strip() for c in value if str(c).strip()], ensure_ascii=False)
+
+
+class BookTag(Base):
+    __tablename__ = "book_tags"
+
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag_id: Mapped[int] = mapped_column(
+        ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    book: Mapped["Book"] = relationship(back_populates="book_tags")
+    tag: Mapped["Tag"] = relationship(back_populates="book_links")
+
+
+class Copy(Base):
+    __tablename__ = "copies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("locations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    copy_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    condition: Mapped[str] = mapped_column(String(20), nullable=False, default="bueno")
+    owner_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    book: Mapped["Book"] = relationship(back_populates="copies")
+    location: Mapped["Location | None"] = relationship(back_populates="copies")
+    loans: Mapped[list["Loan"]] = relationship(
+        back_populates="copy", cascade="all, delete-orphan", order_by="Loan.loaned_at.desc()"
+    )
+
+
+class ReadingLog(Base):
+    __tablename__ = "reading_logs"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_reading_user_book"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="want_to_read")
+    rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    finished_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship(back_populates="reading_logs")
+    book: Mapped["Book"] = relationship(back_populates="reading_logs")
+
+
+class Loan(Base):
+    __tablename__ = "loans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    copy_id: Mapped[int] = mapped_column(
+        ForeignKey("copies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    borrower_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    borrower_contact: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    loaned_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    loaned_at: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    returned_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    copy: Mapped["Copy"] = relationship(back_populates="loans")

@@ -1,0 +1,417 @@
+import re
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.auth import get_current_user
+from app.database import get_db
+from app.models import Book, BookTag, Copy, Loan, Location, ReadingLog, User
+from app.schemas import (
+    BookCreate,
+    BookOut,
+    BookUpdate,
+    CopyCreate,
+    CopyOut,
+    CopyUpdate,
+    IsbnLookupResponse,
+    LoanSummary,
+    PhotoExtractResponse,
+)
+from app.services.book_serializer import load_book_full, serialize_book
+from app.services.metadata import (
+    download_and_save_cover,
+    lookup_isbn_external,
+    normalize_isbn,
+    save_cover_bytes,
+)
+from app.services.vision import extract_book_from_photo
+
+router = APIRouter(prefix="/api/books", tags=["books"])
+
+
+def _build_fts_query(raw: str) -> str | None:
+    tokens = re.findall(r"[\w]+", raw.strip(), flags=re.UNICODE)
+    if not tokens:
+        return None
+    return " ".join(f'"{t}"*' for t in tokens)
+
+
+@router.get("", response_model=dict)
+async def list_books(
+    q: str | None = Query(default=None),
+    location_id: int | None = Query(default=None),
+    tag_id: int | None = Query(default=None),
+    reading_status: str | None = Query(default=None),
+    loaned_only: bool = Query(default=False),
+    language: str | None = Query(default=None),
+    author: str | None = Query(default=None),
+    limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    stmt = select(Book).options(
+        selectinload(Book.copies).selectinload(Copy.location),
+        selectinload(Book.copies).selectinload(Copy.loans),
+        selectinload(Book.book_tags).selectinload(BookTag.tag),
+        selectinload(Book.reading_logs),
+    )
+
+    if q and q.strip():
+        fts_expr = _build_fts_query(q)
+        if fts_expr:
+            fts_rows = await db.execute(
+                text("SELECT rowid FROM books_fts WHERE books_fts MATCH :q ORDER BY rank"),
+                {"q": fts_expr},
+            )
+            matched_ids = [row[0] for row in fts_rows.fetchall()]
+            if not matched_ids:
+                return {"items": [], "total": 0}
+            stmt = stmt.where(Book.id.in_(matched_ids))
+
+    if location_id is not None:
+        stmt = stmt.where(Book.copies.any(Copy.location_id == location_id))
+
+    if tag_id is not None:
+        stmt = stmt.where(Book.book_tags.any(BookTag.tag_id == tag_id))
+
+    if reading_status:
+        stmt = stmt.where(
+            Book.reading_logs.any(
+                (ReadingLog.user_id == current_user.id) & (ReadingLog.status == reading_status)
+            )
+        )
+
+    if loaned_only:
+        stmt = stmt.where(
+            Book.copies.any(Copy.loans.any(Loan.returned_at.is_(None)))
+        )
+
+    if language:
+        stmt = stmt.where(Book.language == language.strip().lower())
+
+    if author:
+        stmt = stmt.where(Book.authors_json.ilike(f"%{author.strip()}%"))
+
+    # Total count with same filters
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total = await db.scalar(count_stmt) or 0
+
+    stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc()).limit(limit).offset(offset)
+    books = (await db.execute(stmt)).scalars().all()
+    return {
+        "items": [serialize_book(b, current_user.id) for b in books],
+        "total": total,
+    }
+
+
+@router.get("/lookup/{raw_isbn}", response_model=IsbnLookupResponse)
+async def lookup_isbn(
+    raw_isbn: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> IsbnLookupResponse:
+    isbn13, isbn10 = normalize_isbn(raw_isbn)
+    if not isbn13 and not isbn10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El código ISBN no es válido",
+        )
+
+    stmt = (
+        select(Book)
+        .where((Book.isbn13 == isbn13) | (Book.isbn10 == isbn10))
+        .options(
+            selectinload(Book.copies).selectinload(Copy.location),
+            selectinload(Book.copies).selectinload(Copy.loans),
+            selectinload(Book.book_tags).selectinload(BookTag.tag),
+            selectinload(Book.reading_logs),
+        )
+    )
+    existing = (await db.execute(stmt)).scalar_one_or_none()
+    if existing is not None:
+        return IsbnLookupResponse(
+            isbn13=isbn13,
+            isbn10=isbn10,
+            exists_locally=True,
+            existing_book=serialize_book(existing, current_user.id),
+            metadata=None,
+            found_external=False,
+        )
+
+    external = await lookup_isbn_external(isbn13) if isbn13 else None
+    return IsbnLookupResponse(
+        isbn13=isbn13,
+        isbn10=isbn10,
+        exists_locally=False,
+        existing_book=None,
+        metadata=external,
+        found_external=external is not None,
+    )
+
+
+@router.post("/extract-photo", response_model=PhotoExtractResponse)
+async def extract_photo(
+    file: UploadFile = File(...),
+    _user: User = Depends(get_current_user),
+) -> PhotoExtractResponse:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
+    return await extract_book_from_photo(raw)
+
+
+@router.post("", response_model=BookOut, status_code=status.HTTP_201_CREATED)
+async def create_book(
+    payload: BookCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BookOut:
+    isbn13, isbn10 = (None, None)
+    if payload.isbn13 or payload.isbn10:
+        isbn13, isbn10 = normalize_isbn(payload.isbn13 or payload.isbn10)
+        if not isbn13 and payload.isbn13:
+            isbn13 = payload.isbn13.strip()
+        if not isbn10 and payload.isbn10:
+            isbn10 = payload.isbn10.strip()
+
+    if isbn13:
+        existing = await db.scalar(select(Book).where(Book.isbn13 == isbn13))
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un libro con ISBN {isbn13}",
+            )
+
+    cover_path = payload.cover_path
+    if not cover_path and payload.cover_url:
+        cover_path = await download_and_save_cover(payload.cover_url)
+
+    book = Book(
+        isbn13=isbn13,
+        isbn10=isbn10,
+        title=payload.title.strip(),
+        subtitle=payload.subtitle.strip() if payload.subtitle else None,
+        publisher=payload.publisher.strip() if payload.publisher else None,
+        published_year=payload.published_year,
+        page_count=payload.page_count,
+        language=payload.language.strip().lower() if payload.language else None,
+        description=payload.description.strip() if payload.description else None,
+        cover_path=cover_path,
+        source=payload.source,
+        created_by=current_user.id,
+    )
+    book.authors = payload.authors
+    book.categories = payload.categories
+    db.add(book)
+    await db.flush()
+
+    for tid in set(payload.tag_ids):
+        db.add(BookTag(book_id=book.id, tag_id=tid))
+
+    initial_copy = Copy(
+        book_id=book.id,
+        location_id=payload.location_id,
+        copy_number=1,
+        condition=payload.condition,
+        owner_name=payload.owner_name,
+        notes=payload.copy_notes,
+    )
+    db.add(initial_copy)
+    await db.commit()
+
+    full = await load_book_full(db, book.id)
+    assert full is not None
+    return serialize_book(full, current_user.id)
+
+
+@router.get("/{book_id}", response_model=BookOut)
+async def get_book(
+    book_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BookOut:
+    book = await load_book_full(db, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+    return serialize_book(book, current_user.id)
+
+
+@router.patch("/{book_id}", response_model=BookOut)
+async def update_book(
+    book_id: int,
+    payload: BookUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BookOut:
+    book = await load_book_full(db, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+
+    if payload.title is not None:
+        book.title = payload.title.strip()
+    if payload.subtitle is not None:
+        book.subtitle = payload.subtitle.strip() or None
+    if payload.isbn13 is not None or payload.isbn10 is not None:
+        raw = payload.isbn13 or payload.isbn10
+        if raw:
+            n13, n10 = normalize_isbn(raw)
+            book.isbn13 = n13 or (payload.isbn13.strip() if payload.isbn13 else None)
+            book.isbn10 = n10 or (payload.isbn10.strip() if payload.isbn10 else None)
+    if payload.authors is not None:
+        book.authors = payload.authors
+    if payload.publisher is not None:
+        book.publisher = payload.publisher.strip() or None
+    if payload.published_year is not None:
+        book.published_year = payload.published_year
+    if payload.page_count is not None:
+        book.page_count = payload.page_count
+    if payload.language is not None:
+        book.language = payload.language.strip().lower() or None
+    if payload.description is not None:
+        book.description = payload.description.strip() or None
+    if payload.categories is not None:
+        book.categories = payload.categories
+    if payload.tag_ids is not None:
+        await db.execute(
+            BookTag.__table__.delete().where(BookTag.book_id == book.id)
+        )
+        for tid in set(payload.tag_ids):
+            db.add(BookTag(book_id=book.id, tag_id=tid))
+
+    await db.commit()
+    refreshed = await load_book_full(db, book_id)
+    assert refreshed is not None
+    return serialize_book(refreshed, current_user.id)
+
+
+@router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_book(
+    book_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    book = await db.get(Book, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+    await db.delete(book)
+    await db.commit()
+
+
+@router.post("/{book_id}/cover", response_model=BookOut)
+async def upload_cover(
+    book_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BookOut:
+    book = await db.get(Book, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+    raw = await file.read()
+    cover_path = save_cover_bytes(raw)
+    if not cover_path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Imagen no válida")
+    book.cover_path = cover_path
+    await db.commit()
+    full = await load_book_full(db, book_id)
+    assert full is not None
+    return serialize_book(full, current_user.id)
+
+
+@router.post("/{book_id}/copies", response_model=CopyOut, status_code=status.HTTP_201_CREATED)
+async def add_copy(
+    book_id: int,
+    payload: CopyCreate,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CopyOut:
+    book = await load_book_full(db, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+
+    next_num = max((c.copy_number for c in book.copies), default=0) + 1
+    copy = Copy(
+        book_id=book_id,
+        location_id=payload.location_id,
+        copy_number=next_num,
+        condition=payload.condition,
+        owner_name=payload.owner_name,
+        notes=payload.notes,
+    )
+    db.add(copy)
+    await db.commit()
+    await db.refresh(copy)
+    loc_name = None
+    if copy.location_id:
+        loc = await db.get(Location, copy.location_id)
+        loc_name = loc.name if loc else None
+    return CopyOut(
+        id=copy.id,
+        book_id=copy.book_id,
+        location_id=copy.location_id,
+        location_name=loc_name,
+        copy_number=copy.copy_number,
+        condition=copy.condition,
+        owner_name=copy.owner_name,
+        notes=copy.notes,
+        active_loan=None,
+    )
+
+
+@router.patch("/{book_id}/copies/{copy_id}", response_model=CopyOut)
+async def update_copy(
+    book_id: int,
+    copy_id: int,
+    payload: CopyUpdate,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CopyOut:
+    stmt = (
+        select(Copy)
+        .where((Copy.id == copy_id) & (Copy.book_id == book_id))
+        .options(selectinload(Copy.location), selectinload(Copy.loans))
+    )
+    copy = (await db.execute(stmt)).scalar_one_or_none()
+    if copy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ejemplar no encontrado")
+
+    if "location_id" in payload.model_fields_set:
+        copy.location_id = payload.location_id
+    if payload.condition is not None:
+        copy.condition = payload.condition
+    if payload.owner_name is not None:
+        copy.owner_name = payload.owner_name
+    if payload.notes is not None:
+        copy.notes = payload.notes
+
+    await db.commit()
+    copy = (await db.execute(stmt)).scalar_one()
+    active_loan = next((l for l in copy.loans if l.returned_at is None), None)
+    return CopyOut(
+        id=copy.id,
+        book_id=copy.book_id,
+        location_id=copy.location_id,
+        location_name=copy.location.name if copy.location else None,
+        copy_number=copy.copy_number,
+        condition=copy.condition,
+        owner_name=copy.owner_name,
+        notes=copy.notes,
+        active_loan=LoanSummary.model_validate(active_loan) if active_loan else None,
+    )
+
+
+@router.delete("/{book_id}/copies/{copy_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_copy(
+    book_id: int,
+    copy_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    copy = await db.scalar(select(Copy).where((Copy.id == copy_id) & (Copy.book_id == book_id)))
+    if copy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ejemplar no encontrado")
+    await db.delete(copy)
+    await db.commit()

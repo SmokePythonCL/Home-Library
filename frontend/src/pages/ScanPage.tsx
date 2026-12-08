@@ -1,0 +1,791 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Camera,
+  CheckCircle2,
+  FileText,
+  Layers,
+  Loader2,
+  Plus,
+  ScanBarcode,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { api } from '../api';
+import { IsbnScanner } from '../components/IsbnScanner';
+import type { Book, LocationItem, MetadataCandidate, TagItem } from '../types';
+
+type Tab = 'isbn' | 'photo' | 'manual';
+
+interface BurstEntry {
+  isbn: string;
+  status: 'loading' | 'created' | 'added_copy' | 'not_found' | 'error';
+  title?: string;
+  bookId?: number;
+  message?: string;
+}
+
+export function ScanPage() {
+  const [tab, setTab] = useState<Tab>('isbn');
+  const [burstMode, setBurstMode] = useState(false);
+  const [burstQueue, setBurstQueue] = useState<BurstEntry[]>([]);
+
+  const [locations, setLocations] = useState<LocationItem[]>([]);
+  const [tags, setTags] = useState<TagItem[]>([]);
+  const [defaultLocationId, setDefaultLocationId] = useState<string>('');
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+
+  // Lookup state (individual)
+  const [manualIsbn, setManualIsbn] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [existingBook, setExistingBook] = useState<Book | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [notFoundIsbn, setNotFoundIsbn] = useState<string | null>(null);
+
+  // Photo OCR state
+  const [extracting, setExtracting] = useState(false);
+  const [ocrEngine, setOcrEngine] = useState<string | null>(null);
+  const [ocrSuggestions, setOcrSuggestions] = useState<MetadataCandidate[]>([]);
+  const [uploadedCoverPath, setUploadedCoverPath] = useState<string | null>(null);
+
+  // Book Form state (shared by Individual/OCR/Manual)
+  const [formOpen, setFormOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
+  const [authorsText, setAuthorsText] = useState('');
+  const [isbn13, setIsbn13] = useState('');
+  const [publisher, setPublisher] = useState('');
+  const [publishedYear, setPublishedYear] = useState('');
+  const [pageCount, setPageCount] = useState('');
+  const [language, setLanguage] = useState('es');
+  const [description, setDescription] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverPath, setCoverPath] = useState('');
+  const [source, setSource] = useState<'isbn' | 'ocr' | 'vlm' | 'manual'>('manual');
+  const [saving, setSaving] = useState(false);
+  const [savedBook, setSavedBook] = useState<Book | null>(null);
+
+  useEffect(() => {
+    Promise.all([api.listLocations(), api.listTags()])
+      .then(([locs, tgs]) => {
+        setLocations(locs);
+        setTags(tgs);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleTag = (id: number) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const applyCandidate = (
+    c: MetadataCandidate,
+    src: 'isbn' | 'ocr' | 'vlm' | 'manual',
+    keepUploadedCover = false
+  ) => {
+    setTitle(c.title || '');
+    setSubtitle(c.subtitle || '');
+    setAuthorsText(c.authors.join(', '));
+    setIsbn13(c.isbn13 || c.isbn10 || '');
+    setPublisher(c.publisher || '');
+    setPublishedYear(c.published_year ? String(c.published_year) : '');
+    setPageCount(c.page_count ? String(c.page_count) : '');
+    setLanguage(c.language || 'es');
+    setDescription(c.description || '');
+    if (keepUploadedCover && uploadedCoverPath) {
+      setCoverPath(uploadedCoverPath);
+      setCoverUrl('');
+    } else {
+      setCoverUrl(c.cover_url || '');
+      setCoverPath(uploadedCoverPath || '');
+    }
+    setSource(src);
+    setFormOpen(true);
+  };
+
+  const handleBurstIsbn = async (code: string) => {
+    // Avoid duplicating an in-flight code in the visible burst list
+    setBurstQueue((prev) => [{ isbn: code, status: 'loading' }, ...prev]);
+    try {
+      const res = await api.lookupIsbn(code);
+      if (res.exists_locally && res.existing_book) {
+        await api.addCopy(res.existing_book.id, {
+          location_id: defaultLocationId ? Number(defaultLocationId) : null,
+          condition: 'bueno',
+        });
+        setBurstQueue((prev) =>
+          prev.map((item) =>
+            item.isbn === code && item.status === 'loading'
+              ? {
+                  ...item,
+                  status: 'added_copy',
+                  title: res.existing_book!.title,
+                  bookId: res.existing_book!.id,
+                  message: 'Ya existía · +1 ejemplar agregado',
+                }
+              : item
+          )
+        );
+      } else if (res.found_external && res.metadata) {
+        const created = await api.createBook({
+          isbn13: res.metadata.isbn13 || code,
+          isbn10: res.metadata.isbn10,
+          title: res.metadata.title || `ISBN ${code}`,
+          subtitle: res.metadata.subtitle,
+          authors: res.metadata.authors,
+          publisher: res.metadata.publisher,
+          published_year: res.metadata.published_year,
+          page_count: res.metadata.page_count,
+          language: res.metadata.language,
+          description: res.metadata.description,
+          categories: res.metadata.categories,
+          cover_url: res.metadata.cover_url,
+          source: 'isbn',
+          location_id: defaultLocationId ? Number(defaultLocationId) : null,
+          tag_ids: selectedTagIds,
+        });
+        setBurstQueue((prev) =>
+          prev.map((item) =>
+            item.isbn === code && item.status === 'loading'
+              ? {
+                  ...item,
+                  status: 'created',
+                  title: created.title,
+                  bookId: created.id,
+                  message: 'Guardado en catálogo',
+                }
+              : item
+          )
+        );
+      } else {
+        setBurstQueue((prev) =>
+          prev.map((item) =>
+            item.isbn === code && item.status === 'loading'
+              ? {
+                  ...item,
+                  status: 'not_found',
+                  message: 'Sin datos externos · requiere foto o ingreso manual',
+                }
+              : item
+          )
+        );
+      }
+    } catch (err) {
+      setBurstQueue((prev) =>
+        prev.map((item) =>
+          item.isbn === code && item.status === 'loading'
+            ? {
+                ...item,
+                status: 'error',
+                message: err instanceof Error ? err.message : 'Error al procesar',
+              }
+            : item
+        )
+      );
+    }
+  };
+
+  const handleIndividualIsbn = async (code: string) => {
+    setLookupError(null);
+    setExistingBook(null);
+    setNotFoundIsbn(null);
+    setSavedBook(null);
+    setLookingUp(true);
+    try {
+      const res = await api.lookupIsbn(code);
+      if (res.exists_locally && res.existing_book) {
+        setExistingBook(res.existing_book);
+        setFormOpen(false);
+      } else if (res.found_external && res.metadata) {
+        applyCandidate(res.metadata, 'isbn');
+      } else {
+        setNotFoundIsbn(res.isbn13 || code);
+        setIsbn13(res.isbn13 || code);
+        setTitle('');
+        setAuthorsText('');
+        setFormOpen(true);
+        setSource('isbn');
+      }
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'Error consultando ISBN');
+    } finally {
+      setLookingUp(false);
+    }
+  };
+
+  const onBarcodeDetected = (code: string) => {
+    if (burstMode) {
+      void handleBurstIsbn(code);
+    } else {
+      void handleIndividualIsbn(code);
+    }
+  };
+
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setExtracting(true);
+    setLookupError(null);
+    setSavedBook(null);
+    try {
+      const res = await api.extractPhoto(file);
+      setOcrEngine(res.engine);
+      setUploadedCoverPath(res.uploaded_cover_path || null);
+      setOcrSuggestions(res.suggestions);
+      applyCandidate(res.extracted, res.engine === 'vlm' ? 'vlm' : 'ocr', true);
+      if (res.uploaded_cover_path) {
+        setCoverPath(res.uploaded_cover_path);
+      }
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'No se pudo procesar la imagen');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleAddCopyToExisting = async () => {
+    if (!existingBook) return;
+    setSaving(true);
+    try {
+      await api.addCopy(existingBook.id, {
+        location_id: defaultLocationId ? Number(defaultLocationId) : null,
+        condition: 'bueno',
+      });
+      setSavedBook(existingBook);
+      setExistingBook(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setLookupError(null);
+    try {
+      const created = await api.createBook({
+        isbn13: isbn13.trim() || null,
+        title: title.trim(),
+        subtitle: subtitle.trim() || null,
+        authors: authorsText
+          .split(',')
+          .map((a) => a.trim())
+          .filter(Boolean),
+        publisher: publisher.trim() || null,
+        published_year: publishedYear ? Number(publishedYear) : null,
+        page_count: pageCount ? Number(pageCount) : null,
+        language: language.trim() || null,
+        description: description.trim() || null,
+        cover_url: coverPath ? null : coverUrl.trim() || null,
+        cover_path: coverPath || null,
+        source,
+        location_id: defaultLocationId ? Number(defaultLocationId) : null,
+        tag_ids: selectedTagIds,
+      });
+      setSavedBook(created);
+      setFormOpen(false);
+      setNotFoundIsbn(null);
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'Error al guardar el libro');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">
+            Agregar libros
+          </h2>
+          <p className="text-xs sm:text-sm text-[var(--ink-muted)]">
+            Escanea el código ISBN, fotografía la portada o ingresa los datos manualmente
+          </p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
+        <button
+          type="button"
+          onClick={() => setTab('isbn')}
+          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+            tab === 'isbn'
+              ? 'bg-[var(--accent)] text-white shadow-xs'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          <ScanBarcode className="w-4 h-4" />
+          <span>ISBN</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('photo')}
+          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+            tab === 'photo'
+              ? 'bg-[var(--accent)] text-white shadow-xs'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          <Camera className="w-4 h-4" />
+          <span>Foto (Sin ISBN)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('manual');
+            setFormOpen(true);
+            setSource('manual');
+          }}
+          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+            tab === 'manual'
+              ? 'bg-[var(--accent)] text-white shadow-xs'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          <FileText className="w-4 h-4" />
+          <span>Manual</span>
+        </button>
+      </div>
+
+      {/* Default Location & Tags */}
+      <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex-1">
+            <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
+              Estantería por defecto
+            </label>
+            <select
+              value={defaultLocationId}
+              onChange={(e) => setDefaultLocationId(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+            >
+              <option value="">Sin ubicación asignada</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {tab === 'isbn' && (
+            <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-5">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={burstMode}
+                  onChange={(e) => setBurstMode(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span className="flex items-center gap-1.5 text-sm font-medium">
+                  <Zap className="w-4 h-4 text-[var(--accent)]" />
+                  Modo Ráfaga (Lote)
+                </span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {tags.map((t) => {
+              const selected = selectedTagIds.includes(t.id);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => toggleTag(t.id)}
+                  className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                    selected
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                      : 'bg-[var(--surface-elevated)] border-[var(--border)] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {t.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* TAB 1: ISBN Scanner */}
+      {tab === 'isbn' && (
+        <div className="space-y-4">
+          <IsbnScanner active={tab === 'isbn'} onDetect={onBarcodeDetected} />
+
+          {/* Manual ISBN input bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (manualIsbn.trim()) onBarcodeDetected(manualIsbn.trim());
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={manualIsbn}
+              onChange={(e) => setManualIsbn(e.target.value)}
+              placeholder="O escribe el ISBN manualmente (ej. 9788437604947)"
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+            />
+            <button
+              type="submit"
+              disabled={lookingUp}
+              className="px-4 py-2.5 rounded-xl bg-[var(--accent)] text-white text-sm font-medium"
+            >
+              {lookingUp ? 'Buscando...' : 'Buscar'}
+            </button>
+          </form>
+
+          {/* Burst Mode Live Queue */}
+          {burstMode && burstQueue.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-[var(--accent)]" />
+                  Cola de ráfaga ({burstQueue.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setBurstQueue([])}
+                  className="text-xs text-[var(--ink-muted)] hover:underline"
+                >
+                  Limpiar lista
+                </button>
+              </div>
+              <div className="space-y-2">
+                {burstQueue.map((item, idx) => (
+                  <div
+                    key={`${item.isbn}-${idx}`}
+                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-sm truncate">
+                        {item.title || `ISBN ${item.isbn}`}
+                      </div>
+                      <div className="text-xs text-[var(--ink-muted)]">
+                        {item.status === 'loading' ? 'Consultando metadatos...' : item.message}
+                      </div>
+                    </div>
+                    {item.bookId && (
+                      <Link
+                        to={`/books/${item.bookId}`}
+                        className="text-xs font-medium text-[var(--accent)] shrink-0 hover:underline"
+                      >
+                        Ver ficha
+                      </Link>
+                    )}
+                    {item.status === 'not_found' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBurstMode(false);
+                          setIsbn13(item.isbn);
+                          setTab('photo');
+                        }}
+                        className="text-xs px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white shrink-0"
+                      >
+                        Usar Foto
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: Photo OCR */}
+      {tab === 'photo' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] p-6 text-center space-y-3">
+            <Sparkles className="w-8 h-8 mx-auto text-[var(--accent)]" />
+            <div>
+              <h3 className="font-serif-editorial text-lg font-semibold">
+                Extracción local desde foto
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)] max-w-md mx-auto mt-1">
+                Saca una foto a la portada o página legal. Se procesa localmente con RapidOCR (o tu
+                VLM local si está configurado) y se guarda la foto como portada.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium cursor-pointer">
+              {extracting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Analizando imagen...
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4" /> Tomar o elegir foto
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePhotoChange}
+                className="hidden"
+                disabled={extracting}
+              />
+            </label>
+            {ocrEngine && (
+              <div className="text-xs text-[var(--ink-muted)]">
+                Motor usado: <span className="font-medium uppercase">{ocrEngine}</span>
+              </div>
+            )}
+          </div>
+
+          {ocrSuggestions.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                Coincidencias sugeridas (toca para rellenar)
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {ocrSuggestions.map((s, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => applyCandidate(s, 'ocr', false)}
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] transition-colors"
+                  >
+                    {s.cover_url && (
+                      <img
+                        src={s.cover_url}
+                        alt=""
+                        className="w-10 h-14 object-cover rounded-md shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-serif-editorial font-semibold text-sm truncate">
+                        {s.title}
+                      </div>
+                      <div className="text-xs text-[var(--ink-muted)] truncate">
+                        {s.authors.join(', ') || 'Autor desconocido'}
+                      </div>
+                      {s.published_year && (
+                        <div className="text-[11px] text-[var(--ink-muted)]">{s.published_year}</div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Feedback messages */}
+      {lookupError && (
+        <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-sm text-red-600 dark:text-red-400">
+          {lookupError}
+        </div>
+      )}
+
+      {notFoundIsbn && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-sm">
+            No encontramos el ISBN <strong>{notFoundIsbn}</strong> en Google Books ni Open Library.
+            Puedes completar los datos abajo o sacar una foto.
+          </div>
+          <button
+            type="button"
+            onClick={() => setTab('photo')}
+            className="px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium shrink-0"
+          >
+            Pasar a Foto (OCR)
+          </button>
+        </div>
+      )}
+
+      {/* Existing book duplicate card */}
+      {existingBook && (
+        <div className="p-5 rounded-2xl bg-[var(--sage-soft)] border border-[var(--sage)]/30 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--sage)]">
+                Ya está en tu biblioteca
+              </span>
+              <h3 className="font-serif-editorial text-xl font-semibold mt-0.5">
+                {existingBook.title}
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {existingBook.authors.join(', ')} · {existingBook.copy_count} ejemplar(es)
+              </p>
+            </div>
+            {existingBook.cover_path && (
+              <img
+                src={existingBook.cover_path}
+                alt=""
+                className="w-12 h-17 object-cover rounded-lg border border-[var(--border)]"
+              />
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleAddCopyToExisting}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--sage)] text-white text-sm font-medium"
+            >
+              <Plus className="w-4 h-4" /> Sumar +1 ejemplar
+            </button>
+            <Link
+              to={`/books/${existingBook.id}`}
+              className="px-4 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm font-medium"
+            >
+              Ver ficha
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Saved Confirmation */}
+      {savedBook && (
+        <div className="p-4 rounded-2xl bg-[var(--sage-soft)] border border-[var(--sage)]/30 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-[var(--sage)] shrink-0" />
+            <div className="text-sm">
+              <strong>{savedBook.title}</strong> guardado correctamente.
+            </div>
+          </div>
+          <Link
+            to={`/books/${savedBook.id}`}
+            className="text-xs font-semibold text-[var(--sage)] hover:underline shrink-0"
+          >
+            Abrir ficha
+          </Link>
+        </div>
+      )}
+
+      {/* Book Form (for Individual ISBN, OCR, or Manual) */}
+      {formOpen && (
+        <form
+          onSubmit={handleSaveBook}
+          className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="font-serif-editorial text-xl font-semibold">Datos del libro</h3>
+            {(coverPath || coverUrl) && (
+              <img
+                src={coverPath || coverUrl}
+                alt="Portada"
+                className="w-12 h-17 object-cover rounded-lg border border-[var(--border)]"
+              />
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium mb-1">Título *</label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Subtítulo</label>
+              <input
+                type="text"
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Autores (separados por coma)</label>
+              <input
+                type="text"
+                value={authorsText}
+                onChange={(e) => setAuthorsText(e.target.value)}
+                placeholder="Ej. Gabriel García Márquez"
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">ISBN</label>
+              <input
+                type="text"
+                value={isbn13}
+                onChange={(e) => setIsbn13(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Editorial</label>
+              <input
+                type="text"
+                value={publisher}
+                onChange={(e) => setPublisher(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-xs font-medium mb-1">Año</label>
+                <input
+                  type="number"
+                  value={publishedYear}
+                  onChange={(e) => setPublishedYear(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Páginas</label>
+                <input
+                  type="number"
+                  value={pageCount}
+                  onChange={(e) => setPageCount(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Idioma</label>
+                <input
+                  type="text"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                />
+              </div>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium mb-1">Sinopsis / Descripción</label>
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              className="px-4 py-2 rounded-xl border border-[var(--border)] text-sm"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium disabled:opacity-50"
+            >
+              {saving ? 'Guardando...' : 'Guardar en biblioteca'}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

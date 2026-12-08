@@ -1,0 +1,30 @@
+# Datos locales y base de datos
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Variables de entorno
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/dev-dist/
+.vite/
+*.tsbuildinfo
+
+# Sistema / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

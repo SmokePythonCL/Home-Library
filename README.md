@@ -1,2 +1,161 @@
-# Home-Library-PY
-To list all your books with python in a database.
+# Librería Digital (`Home-Library`)
+
+Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único contenedor Docker (`arm64` / `amd64`) para catalogar y gestionar la biblioteca física del hogar.
+
+---
+
+## Características principales
+
+- **Escaneo de ISBN individual y en Modo Ráfaga (Lote)**:
+  - Cámara trasera en vivo con detección dual: **`BarcodeDetector`** nativo (Chrome Android) y fallback automático con **`html5-qrcode`** (iOS Safari / Firefox).
+  - Validación estricta de códigos `EAN-13` de libros (`978` / `979`) con dígito verificador, vibración, pitido y bloqueo anti-rebote de 2 segundos.
+  - Detección de duplicados locales (suma **+1 ejemplar** en un toque sin duplicar la ficha).
+  - Consulta concurrente a **Google Books API** y **Open Library API** con fusión inteligente y descarga/caché local de portadas en `.webp` (máx. 800 px de alto).
+- **Extracción local desde foto (Sin ISBN)**:
+  - Procesamiento 100% local con **RapidOCR (`rapidocr-onnxruntime`)** + heurística de tamaño/posición para sugerir título, autor, editorial e ISBN impreso.
+  - Soporte opcional para un **VLM local** (NPU/GPU u Ollama en LAN) compatible con OpenAI (`/v1/chat/completions`), con fallback automático a RapidOCR.
+- **Importación y exportación Excel / CSV / JSON**:
+  - Asistente de 3 pasos para `.xlsx` y `.csv` con vista previa, mapeo automático de columnas (ES/EN), deduplicación, creación automática de estanterías/etiquetas y enriquecimiento opcional por ISBN.
+  - Exportación completa del catálogo a `.xlsx`, `.csv` o `.json`.
+- **Catálogo, Estanterías, Lectura y Préstamos**:
+  - Búsqueda instantánea en **SQLite + FTS5** sin tildes (`unicode61 remove_diacritics 2`) y filtros combinados.
+  - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
+  - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
+  - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.
+- **Multiusuario familiar**:
+  - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
+
+---
+
+## Despliegue rápido con Docker
+
+1. Crea tu archivo `.env` a partir de la plantilla:
+
+```bash
+cp .env.example .env
+```
+
+2. Edita `.env` y define una `SECRET_KEY` segura.
+3. Construye y levanta el contenedor:
+
+```bash
+docker compose up -d --build
+```
+
+4. Abre `http://localhost:8080` (o tu dominio HTTPS) y completa el asistente inicial.
+
+> [!IMPORTANT]
+> **Acceso a la cámara en celulares**: `getUserMedia` requiere **HTTPS** (o `localhost`). Al acceder mediante tu dominio con HTTPS funcionará la cámara en vivo; si accedes por IP local HTTP (`http://192.168.x.x`), la pestaña **Foto (Sin ISBN)** seguirá funcionando mediante la cámara nativa del teléfono.
+
+> [!NOTE]
+> **Persistencia y respaldos**: Toda la base de datos (`/data/library.db`) y las portadas cacheadas (`/data/covers/*.webp`) se almacenan en la carpeta `./data` mapeada al contenedor.
+
+---
+
+## CI/CD y Despliegue en Servidor (GitHub Actions + GHCR + SSH)
+
+El flujo [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) ejecuta automáticamente en cada `push` a `main`:
+1. **Pruebas Backend (`pytest`)** y **Build Frontend (`npm run build`)**.
+2. **Build multi-arquitectura (`linux/arm64`, `linux/amd64`)** publicado en `ghcr.io/smokepythoncl/home-library:latest`.
+3. **Despliegue automático por SSH** en el servidor usando [docker-compose.prod.yml](docker-compose.prod.yml).
+
+### Configuración inicial en el servidor
+
+```bash
+mkdir -p ~/home-library && cd ~/home-library
+# Copia docker-compose.prod.yml y .env.example (renombrado a .env con tu SECRET_KEY)
+docker compose -f docker-compose.prod.yml up -d
+```
+
+> Si el paquete en GHCR es privado, ejecuta `docker login ghcr.io` una sola vez en el servidor.
+
+### Secrets en GitHub (`Settings > Secrets and variables > Actions`)
+
+| Secret | Descripción | Requerido |
+| :--- | :--- | :--- |
+| `SSH_HOST` | IP o dominio del servidor (o IP Tailscale) | Sí (para deploy automático) |
+| `SSH_USER` | Usuario SSH en el servidor | Sí (para deploy automático) |
+| `SSH_PRIVATE_KEY` | Llave privada SSH autorizada en `~/.ssh/authorized_keys` del servidor | Sí (para deploy automático) |
+| `SSH_PORT` | Puerto SSH (por defecto `22`) | Opcional |
+| `DEPLOY_PATH` | Carpeta en el servidor con `docker-compose.prod.yml` (por defecto `~/home-library`) | Opcional |
+
+---
+
+## Variables de entorno (`.env`)
+
+| Variable | Descripción | Valor por defecto |
+| :--- | :--- | :--- |
+| `SECRET_KEY` | Clave secreta para firmar tokens JWT | *(obligatorio cambiar en prod)* |
+| `APP_NAME` | Título de la aplicación | `Librería Digital` |
+| `DATA_DIR` | Ruta de datos dentro del contenedor | `/data` |
+| `PORT` | Puerto expuesto en `docker-compose.yml` | `8080` |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Token del túnel en Cloudflare Zero Trust (para `docker-compose.prod.yml`) | *(vacío)* |
+| `GOOGLE_BOOKS_API_KEY` | API key opcional para mayor cuota en Google Books | *(vacío)* |
+| `LOCAL_VLM_BASE_URL` | URL base de VLM local OpenAI-compatible (ej. `http://host.docker.internal:11434`) | *(vacío = usa RapidOCR)* |
+| `LOCAL_VLM_API_KEY` | Token opcional del VLM local | *(vacío)* |
+| `LOCAL_VLM_MODEL` | Nombre del modelo VLM | *(vacío)* |
+
+---
+
+## Desarrollo local
+
+### Backend (FastAPI — Python 3.12)
+
+```bash
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+Ejecutar suite de pruebas:
+
+```bash
+cd backend
+python -m pytest -v
+```
+
+### Frontend (React + Vite + Tailwind v4)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Build de producción (PWA):
+
+```bash
+cd frontend
+npm run build
+```
+
+---
+
+## Estructura del proyecto
+
+```text
+├── backend/
+│   ├── app/
+│   │   ├── routers/         # Endpoints REST (auth, books, locations, tags, reading, loans, import_export, stats)
+│   │   ├── services/        # Metadatos ISBN, visión (RapidOCR/VLM), Excel/CSV
+│   │   ├── auth.py          # JWT, bcrypt y dependencias de rol
+│   │   ├── config.py        # Configuración con pydantic-settings
+│   │   ├── database.py      # SQLite WAL + FTS5 + triggers
+│   │   ├── main.py          # App FastAPI + estáticos PWA
+│   │   ├── models.py        # Modelos ORM SQLAlchemy
+│   │   └── schemas.py       # Esquemas Pydantic
+│   └── tests/               # Suite pytest
+├── frontend/
+│   ├── public/              # Manifest PWA e ícono
+│   └── src/
+│       ├── components/      # Layout responsivo, BookCard, IsbnScanner
+│       ├── context/         # AuthContext, ThemeContext
+│       └── pages/           # Catálogo, Escáner, Ficha, Préstamos, Estanterías, Import/Export, Ajustes
+├── Dockerfile               # Build multi-etapa (Node 22 + Python 3.12 + modelos RapidOCR)
+├── docker-compose.yml
+└── .env.example
+```
+
+> El código original del prototipo CLI previo se conserva en la rama Git `legacy-backup`.

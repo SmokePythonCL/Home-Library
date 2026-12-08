@@ -1,0 +1,308 @@
+from io import BytesIO
+from unittest.mock import AsyncMock, patch
+
+import openpyxl
+from PIL import Image, ImageDraw
+
+from app.schemas import MetadataCandidate
+from app.services.metadata import merge_metadata, normalize_isbn
+
+
+def _setup_admin(client, username="admin", password="password123"):
+    res = client.get("/api/auth/setup-status")
+    assert res.status_code == 200
+    assert res.json()["needs_setup"] is True
+
+    res = client.post(
+        "/api/auth/setup",
+        json={"username": username, "display_name": "Administrador", "password": password},
+    )
+    assert res.status_code == 201
+    assert res.json()["role"] == "admin"
+
+    res = client.get("/api/auth/setup-status")
+    assert res.json()["needs_setup"] is False
+
+
+def test_auth_setup_login_and_rbac(client):
+    _setup_admin(client)
+
+    # Second setup attempt must fail
+    res = client.post(
+        "/api/auth/setup",
+        json={"username": "other", "display_name": "Other", "password": "password123"},
+    )
+    assert res.status_code == 409
+
+    # Create a member user as admin
+    res = client.post(
+        "/api/users",
+        json={
+            "username": "lector",
+            "display_name": "Lector Familia",
+            "password": "password123",
+            "role": "member",
+        },
+    )
+    assert res.status_code == 201
+
+    # Logout and login as member
+    client.post("/api/auth/logout")
+    res = client.get("/api/auth/me")
+    assert res.status_code == 401
+
+    res = client.post("/api/auth/login", json={"username": "lector", "password": "password123"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "member"
+
+    # Member cannot list or create users
+    assert client.get("/api/users").status_code == 403
+    assert (
+        client.post(
+            "/api/users",
+            json={
+                "username": "x",
+                "display_name": "X",
+                "password": "password123",
+                "role": "member",
+            },
+        ).status_code
+        == 403
+    )
+
+
+def test_isbn_normalization_and_merge():
+    isbn13, isbn10 = normalize_isbn("978-84-376-0494-7")
+    assert isbn13 == "9788437604947"
+    assert isbn10 == "843760494X"
+
+    isbn13_b, isbn10_b = normalize_isbn("84-376-0494-X")
+    assert isbn13_b == "9788437604947"
+    assert isbn10_b == "843760494X"
+
+    assert normalize_isbn("1234567890") == (None, None)
+
+    c1 = MetadataCandidate(
+        isbn13="9788437604947",
+        title="Cien años de soledad",
+        authors=["Gabriel García Márquez"],
+        language="es",
+        providers=["google_books"],
+    )
+    c2 = MetadataCandidate(
+        isbn13="9788437604947",
+        title="Cien anos de soledad",
+        publisher="Cátedra",
+        published_year=1984,
+        page_count=496,
+        description="Edición crítica de la obra maestra.",
+        cover_url="https://example.com/cover.jpg",
+        providers=["open_library"],
+    )
+    merged = merge_metadata([c1, c2])
+    assert merged is not None
+    assert merged.title == "Cien años de soledad"
+    assert merged.publisher == "Cátedra"
+    assert merged.page_count == 496
+    assert merged.cover_url == "https://example.com/cover.jpg"
+    assert set(merged.providers) == {"google_books", "open_library"}
+
+
+def test_books_fts5_copies_and_filters(client):
+    _setup_admin(client)
+
+    loc = client.post("/api/locations", json={"name": "Living - Estante A", "room": "Living"}).json()
+    tag = client.post("/api/tags", json={"name": "Ficción", "color": "#B4533C"}).json()
+
+    b1 = client.post(
+        "/api/books",
+        json={
+            "isbn13": "9788437604947",
+            "title": "Crónica de una muerte anunciada",
+            "authors": ["Gabriel García Márquez"],
+            "language": "es",
+            "location_id": loc["id"],
+            "tag_ids": [tag["id"]],
+            "source": "manual",
+        },
+    )
+    assert b1.status_code == 201
+    book_id = b1.json()["id"]
+    assert b1.json()["copy_count"] == 1
+
+    # Add second copy
+    c2 = client.post(
+        f"/api/books/{book_id}/copies",
+        json={"location_id": loc["id"], "condition": "nuevo", "owner_name": "Casa"},
+    )
+    assert c2.status_code == 201
+    assert c2.json()["copy_number"] == 2
+
+    # FTS5 search without accent should match "Crónica" and "García"
+    res = client.get("/api/books", params={"q": "cronica garcia"})
+    assert res.status_code == 200
+    assert res.json()["total"] == 1
+    assert res.json()["items"][0]["id"] == book_id
+
+    # Reading log + filter
+    rl = client.put(
+        f"/api/books/{book_id}/reading",
+        json={"status": "read", "rating": 5, "notes": "Excelente"},
+    )
+    assert rl.status_code == 200
+    res_f = client.get(
+        "/api/books",
+        params={"location_id": loc["id"], "tag_id": tag["id"], "reading_status": "read"},
+    )
+    assert res_f.json()["total"] == 1
+
+
+def test_isbn_lookup_mocked_external_and_local_duplicate(client):
+    _setup_admin(client)
+
+    fake_meta = MetadataCandidate(
+        isbn13="9788420471839",
+        isbn10="8420471836",
+        title="Rayuela",
+        authors=["Julio Cortázar"],
+        publisher="Alfaguara",
+        published_year=2013,
+        language="es",
+        providers=["google_books"],
+    )
+
+    with patch("app.routers.books.lookup_isbn_external", new=AsyncMock(return_value=fake_meta)):
+        res = client.get("/api/books/lookup/978-84-204-7183-9")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["exists_locally"] is False
+        assert body["found_external"] is True
+        assert body["metadata"]["title"] == "Rayuela"
+
+    # Save book locally
+    created = client.post(
+        "/api/books",
+        json={
+            "isbn13": "9788420471839",
+            "title": "Rayuela",
+            "authors": ["Julio Cortázar"],
+            "source": "isbn",
+        },
+    )
+    assert created.status_code == 201
+
+    # Lookup again -> must detect local duplicate without calling external
+    res2 = client.get("/api/books/lookup/9788420471839")
+    assert res2.status_code == 200
+    assert res2.json()["exists_locally"] is True
+    assert res2.json()["existing_book"]["title"] == "Rayuela"
+
+
+def test_loans_lifecycle_and_double_loan_prevention(client):
+    _setup_admin(client)
+    book = client.post(
+        "/api/books",
+        json={"title": "El Aleph", "authors": ["Jorge Luis Borges"], "source": "manual"},
+    ).json()
+    copy_id = book["copies"][0]["id"]
+
+    # Create loan
+    loan = client.post(
+        "/api/loans",
+        json={"copy_id": copy_id, "borrower_name": "Sofía", "borrower_contact": "+56912345678"},
+    )
+    assert loan.status_code == 201
+    loan_id = loan.json()["id"]
+
+    # Prevent double loan on same copy
+    dup = client.post(
+        "/api/loans",
+        json={"copy_id": copy_id, "borrower_name": "Otro"},
+    )
+    assert dup.status_code == 409
+
+    # Filter loaned books
+    loaned = client.get("/api/books", params={"loaned_only": "true"}).json()
+    assert loaned["total"] == 1
+
+    # Return loan
+    ret = client.post(f"/api/loans/{loan_id}/return")
+    assert ret.status_code == 200
+    assert ret.json()["returned_at"] is not None
+
+    # Now available again
+    loaned_after = client.get("/api/books", params={"loaned_only": "true"}).json()
+    assert loaned_after["total"] == 0
+
+
+def test_rapidocr_photo_extraction(client):
+    _setup_admin(client)
+
+    # Generate synthetic book cover image
+    img = Image.new("RGB", (600, 900), color=(248, 244, 236))
+    draw = ImageDraw.Draw(img)
+    draw.text((60, 140), "PEDRO PARAMO", fill=(25, 25, 25))
+    draw.text((60, 260), "JUAN RULFO", fill=(60, 60, 60))
+    draw.text((60, 760), "EDITORIAL RM", fill=(80, 80, 80))
+
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+
+    with patch("app.services.vision.search_metadata_by_text", new=AsyncMock(return_value=[])):
+        res = client.post(
+            "/api/books/extract-photo",
+            files={"file": ("cover.png", buf.getvalue(), "image/png")},
+        )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["engine"] == "rapidocr"
+    assert data["uploaded_cover_path"] is not None
+    assert data["uploaded_cover_path"].startswith("/covers/")
+
+
+def test_excel_import_and_export(client):
+    _setup_admin(client)
+
+    # Create sample .xlsx
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Título", "Autor", "ISBN", "Ubicación", "Etiquetas"])
+    ws.append(["Ficciones", "Jorge Luis Borges", "9788426405715", "Estudio", "Cuentos"])
+    ws.append(["Ficciones", "Jorge Luis Borges", "9788426405715", "Living", "Cuentos"])
+    ws.append(["La casa de los espíritus", "Isabel Allende", "", "Living", "Novela"])
+    buf = BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    # Preview
+    prev = client.post(
+        "/api/import/preview",
+        files={"file": ("libros.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert prev.status_code == 200
+    prev_data = prev.json()
+    assert prev_data["total_rows"] == 3
+    mapping = prev_data["suggested_mapping"]
+    assert mapping["Título"] == "title"
+    assert mapping["ISBN"] == "isbn"
+
+    # Commit
+    import json
+
+    commit = client.post(
+        "/api/import/commit",
+        files={"file": ("libros.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"mapping_json": json.dumps(mapping), "enrich_isbn": "false"},
+    )
+    assert commit.status_code == 200
+    c_data = commit.json()
+    # Ficciones appears twice -> 1 book + 2 copies; La casa de los espíritus -> 1 book + 1 copy
+    assert c_data["imported_books"] == 2
+    assert c_data["added_copies"] == 3
+
+    # Export xlsx, csv, json
+    for fmt in ("xlsx", "csv", "json"):
+        exp = client.get("/api/export", params={"format": fmt})
+        assert exp.status_code == 200
+        assert len(exp.content) > 10

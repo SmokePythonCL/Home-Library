@@ -1,0 +1,176 @@
+import type {
+  Book,
+  CopyItem,
+  IsbnLookupResponse,
+  LoanItem,
+  LocationItem,
+  PhotoExtractResponse,
+  ReadingLog,
+  StatsResponse,
+  TagItem,
+  User,
+  VisionStatus,
+} from './types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = init.body instanceof FormData;
+  const headers: Record<string, string> = {
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...((init.headers as Record<string, string>) || {}),
+  };
+
+  const res = await fetch(path, {
+    ...init,
+    credentials: 'include',
+    headers,
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+
+  if (!res.ok) {
+    const detail =
+      data && typeof data === 'object' && 'detail' in data
+        ? String((data as { detail: unknown }).detail)
+        : `Error ${res.status}`;
+    throw new ApiError(res.status, detail);
+  }
+
+  return data as T;
+}
+
+export const api = {
+  // Auth
+  setupStatus: () => request<{ needs_setup: boolean }>('/api/auth/setup-status'),
+  setup: (body: { username: string; display_name: string; password: string }) =>
+    request<User>('/api/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body: { username: string; password: string }) =>
+    request<User>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  me: () => request<User>('/api/auth/me'),
+  listUsers: () => request<User[]>('/api/users'),
+  createUser: (body: {
+    username: string;
+    display_name: string;
+    password: string;
+    role: 'admin' | 'member';
+  }) => request<User>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+  deleteUser: (id: number) => request<void>(`/api/users/${id}`, { method: 'DELETE' }),
+
+  // Books
+  listBooks: (params: Record<string, string | number | boolean | undefined> = {}) => {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== false) sp.set(k, String(v));
+    });
+    const qs = sp.toString();
+    return request<{ items: Book[]; total: number }>(`/api/books${qs ? `?${qs}` : ''}`);
+  },
+  getBook: (id: number) => request<Book>(`/api/books/${id}`),
+  createBook: (body: Record<string, unknown>) =>
+    request<Book>('/api/books', { method: 'POST', body: JSON.stringify(body) }),
+  updateBook: (id: number, body: Record<string, unknown>) =>
+    request<Book>(`/api/books/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteBook: (id: number) => request<void>(`/api/books/${id}`, { method: 'DELETE' }),
+  lookupIsbn: (isbn: string) =>
+    request<IsbnLookupResponse>(`/api/books/lookup/${encodeURIComponent(isbn)}`),
+  extractPhoto: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<PhotoExtractResponse>('/api/books/extract-photo', { method: 'POST', body: fd });
+  },
+  uploadCover: (bookId: number, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<Book>(`/api/books/${bookId}/cover`, { method: 'POST', body: fd });
+  },
+
+  // Copies
+  addCopy: (bookId: number, body: Record<string, unknown>) =>
+    request<CopyItem>(`/api/books/${bookId}/copies`, { method: 'POST', body: JSON.stringify(body) }),
+  updateCopy: (bookId: number, copyId: number, body: Record<string, unknown>) =>
+    request<CopyItem>(`/api/books/${bookId}/copies/${copyId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteCopy: (bookId: number, copyId: number) =>
+    request<void>(`/api/books/${bookId}/copies/${copyId}`, { method: 'DELETE' }),
+
+  // Reading
+  upsertReading: (bookId: number, body: Record<string, unknown>) =>
+    request<ReadingLog>(`/api/books/${bookId}/reading`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  // Locations & Tags
+  listLocations: () => request<LocationItem[]>('/api/locations'),
+  createLocation: (body: { name: string; room?: string; shelf?: string; description?: string }) =>
+    request<LocationItem>('/api/locations', { method: 'POST', body: JSON.stringify(body) }),
+  deleteLocation: (id: number) => request<void>(`/api/locations/${id}`, { method: 'DELETE' }),
+
+  listTags: () => request<TagItem[]>('/api/tags'),
+  createTag: (body: { name: string; color: string }) =>
+    request<TagItem>('/api/tags', { method: 'POST', body: JSON.stringify(body) }),
+  deleteTag: (id: number) => request<void>(`/api/tags/${id}`, { method: 'DELETE' }),
+
+  // Loans
+  listLoans: (activeOnly = false) =>
+    request<LoanItem[]>(`/api/loans${activeOnly ? '?active_only=true' : ''}`),
+  createLoan: (body: Record<string, unknown>) =>
+    request<LoanItem>('/api/loans', { method: 'POST', body: JSON.stringify(body) }),
+  returnLoan: (loanId: number) =>
+    request<LoanItem>(`/api/loans/${loanId}/return`, { method: 'POST' }),
+
+  // Import / Export
+  importPreview: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{
+      headers: string[];
+      suggested_mapping: Record<string, string>;
+      target_fields: string[];
+      total_rows: number;
+      preview_rows: Record<string, string>[];
+    }>('/api/import/preview', { method: 'POST', body: fd });
+  },
+  importCommit: (
+    file: File,
+    mapping: Record<string, string>,
+    enrichIsbn: boolean,
+    defaultLocationId?: number | null
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('mapping_json', JSON.stringify(mapping));
+    fd.append('enrich_isbn', String(enrichIsbn));
+    if (defaultLocationId) fd.append('default_location_id', String(defaultLocationId));
+    return request<{
+      imported_books: number;
+      added_copies: number;
+      skipped: number;
+      errors: string[];
+    }>('/api/import/commit', { method: 'POST', body: fd });
+  },
+
+  // Stats & System
+  stats: () => request<StatsResponse>('/api/stats'),
+  visionStatus: () => request<VisionStatus>('/api/system/vision-status'),
+};

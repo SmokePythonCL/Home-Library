@@ -1,0 +1,147 @@
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'member';
+  created_at?: string;
+}
+
+export interface LocationItem {
+  id: number;
+  name: string;
+  room?: string | null;
+  shelf?: string | null;
+  description?: string | null;
+  copy_count: number;
+}
+
+export interface TagItem {
+  id: number;
+  name: string;
+  color: string;
+  book_count: number;
+}
+
+export interface LoanSummary {
+  id: number;
+  copy_id: number;
+  borrower_name: string;
+  borrower_contact?: string | null;
+  loaned_at: string;
+  due_date?: string | null;
+  returned_at?: string | null;
+  notes?: string | null;
+}
+
+export interface CopyItem {
+  id: number;
+  book_id: number;
+  location_id?: number | null;
+  location_name?: string | null;
+  copy_number: number;
+  condition: 'nuevo' | 'bueno' | 'usado' | 'danado' | string;
+  owner_name?: string | null;
+  notes?: string | null;
+  active_loan?: LoanSummary | null;
+}
+
+export interface ReadingLog {
+  id: number;
+  user_id: number;
+  book_id: number;
+  status: 'want_to_read' | 'reading' | 'read' | 'abandoned';
+  rating?: number | null;
+  notes?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface Book {
+  id: number;
+  isbn13?: string | null;
+  isbn10?: string | null;
+  title: string;
+  subtitle?: string | null;
+  authors: string[];
+  publisher?: string | null;
+  published_year?: number | null;
+  page_count?: number | null;
+  language?: string | null;
+  description?: string | null;
+  categories: string[];
+  cover_path?: string | null;
+  source: string;
+  created_at?: string;
+  updated_at?: string;
+  copies: CopyItem[];
+  tags: TagItem[];
+  reading?: ReadingLog | null;
+  copy_count: number;
+  available_count: number;
+}
+
+export interface LoanItem {
+  id: number;
+  copy_id: number;
+  book_id: number;
+  book_title: string;
+  book_cover_path?: string | null;
+  copy_number: number;
+  borrower_name: string;
+  borrower_contact?: string | null;
+  loaned_at: string;
+  due_date?: string | null;
+  returned_at?: string | null;
+  notes?: string | null;
+  is_overdue: boolean;
+}
+
+export interface MetadataCandidate {
+  isbn13?: string | null;
+  isbn10?: string | null;
+  title?: string | null;
+  subtitle?: string | null;
+  authors: string[];
+  publisher?: string | null;
+  published_year?: number | null;
+  page_count?: number | null;
+  language?: string | null;
+  description?: string | null;
+  categories: string[];
+  cover_url?: string | null;
+  providers: string[];
+}
+
+export interface IsbnLookupResponse {
+  isbn13?: string | null;
+  isbn10?: string | null;
+  exists_locally: boolean;
+  existing_book?: Book | null;
+  metadata?: MetadataCandidate | null;
+  found_external: boolean;
+}
+
+export interface PhotoExtractResponse {
+  engine: 'vlm' | 'rapidocr';
+  extracted: MetadataCandidate;
+  raw_text: string;
+  uploaded_cover_path?: string | null;
+  suggestions: MetadataCandidate[];
+}
+
+export interface StatsResponse {
+  total_books: number;
+  total_copies: number;
+  active_loans: number;
+  overdue_loans: number;
+  read_this_year: number;
+  by_location: { id: number; name: string; count: number }[];
+}
+
+export interface VisionStatus {
+  active_engine: 'vlm' | 'rapidocr';
+  vlm_configured: boolean;
+  vlm_model?: string | null;
+  rapidocr_available: boolean;
+}

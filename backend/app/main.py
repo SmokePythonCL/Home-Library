@@ -1,0 +1,51 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import settings
+from app.database import init_db
+from app.routers import auth, books, import_export, loans, locations, reading, stats, tags
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.ensure_dirs()
+    await init_db()
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+# API Routers
+app.include_router(auth.router)
+app.include_router(books.router)
+app.include_router(locations.router)
+app.include_router(tags.router)
+app.include_router(reading.router)
+app.include_router(loans.router)
+app.include_router(import_export.router)
+app.include_router(stats.router)
+
+# Serve cached local book covers
+settings.ensure_dirs()
+app.mount("/covers", StaticFiles(directory=str(settings.covers_dir)), name="covers")
+
+
+# Serve built PWA static assets if present
+static_root = Path(settings.static_dir)
+if static_root.exists() and (static_root / "index.html").exists():
+    assets_dir = static_root / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        if full_path.startswith("api/") or full_path.startswith("covers/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = static_root / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(static_root / "index.html")

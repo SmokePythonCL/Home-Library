@@ -26,14 +26,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 25s
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: libreria-cloudflared
-    restart: unless-stopped
-    network_mode: host
-    command: tunnel --no-autoupdate run
-    environment:
-      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
-    depends_on:
-      - libreria

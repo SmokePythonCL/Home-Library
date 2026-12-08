@@ -63,10 +63,8 @@ El flujo [.github/workflows/deploy.yml](.github/workflows/deploy.yml) ejecuta au
 
 ```bash
 mkdir -p ~/home-library && cd ~/home-library
-# Crea .env basado en .env.example con SECRET_KEY, PORT (ej. 8080) y CLOUDFLARE_TUNNEL_TOKEN
+# Crea .env basado en .env.example con SECRET_KEY y PORT (ej. 8080)
 ```
-
-> En **Cloudflare Zero Trust → Tunnels → Public Hostname**, apunta el servicio a `HTTP` → `127.0.0.1:8080` (o el puerto definido en `PORT` en `.env`), ya que el Edge 50 Pro usa `network_mode: host`.
 
 ### Secrets en GitHub (`Settings > Secrets and variables > Actions`)
 
@@ -90,7 +88,6 @@ mkdir -p ~/home-library && cd ~/home-library
 | `APP_NAME` | Título de la aplicación | `Librería Digital` |
 | `DATA_DIR` | Ruta de datos dentro del contenedor | `/data` |
 | `PORT` | Puerto expuesto en `docker-compose.yml` | `8080` |
-| `CLOUDFLARE_TUNNEL_TOKEN` | Token del túnel en Cloudflare Zero Trust (para `docker-compose.prod.yml`) | *(vacío)* |
 | `GOOGLE_BOOKS_API_KEY` | API key opcional para mayor cuota en Google Books | *(vacío)* |
 | `LOCAL_VLM_BASE_URL` | URL base de VLM local OpenAI-compatible (ej. `http://host.docker.internal:11434`) | *(vacío = usa RapidOCR)* |
 | `LOCAL_VLM_API_KEY` | Token opcional del VLM local | *(vacío)* |

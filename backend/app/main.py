@@ -46,6 +46,15 @@ if static_root.exists() and (static_root / "index.html").exists():
         if full_path.startswith("api/") or full_path.startswith("covers/"):
             raise HTTPException(status_code=404, detail="Not found")
         candidate = static_root / full_path
+        no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}
         if full_path and candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(static_root / "index.html")
+            headers = (
+                {"Cache-Control": "no-cache, no-store, must-revalidate"}
+                if candidate.name in no_cache_names or full_path.startswith("workbox-")
+                else {}
+            )
+            return FileResponse(candidate, headers=headers)
+        return FileResponse(
+            static_root / "index.html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )

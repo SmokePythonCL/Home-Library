@@ -336,30 +336,31 @@ export function ScanPage() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
+      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
         <button
           type="button"
           onClick={() => setTab('isbn')}
-          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+          className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm font-medium text-center transition-colors ${
             tab === 'isbn'
               ? 'bg-[var(--accent)] text-white shadow-xs'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
-          <ScanBarcode className="w-4 h-4" />
+          <ScanBarcode className="w-4 h-4 shrink-0" />
           <span>ISBN</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('photo')}
-          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+          className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm font-medium text-center transition-colors ${
             tab === 'photo'
               ? 'bg-[var(--accent)] text-white shadow-xs'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
-          <Camera className="w-4 h-4" />
-          <span>Foto (Sin ISBN)</span>
+          <Camera className="w-4 h-4 shrink-0" />
+          <span className="sm:hidden">Por Foto</span>
+          <span className="hidden sm:inline">Foto (Sin ISBN)</span>
         </button>
         <button
           type="button"
@@ -368,13 +369,13 @@ export function ScanPage() {
             setFormOpen(true);
             setSource('manual');
           }}
-          className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+          className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm font-medium text-center transition-colors ${
             tab === 'manual'
               ? 'bg-[var(--accent)] text-white shadow-xs'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
-          <FileText className="w-4 h-4" />
+          <FileText className="w-4 h-4 shrink-0" />
           <span>Manual</span>
         </button>
       </div>

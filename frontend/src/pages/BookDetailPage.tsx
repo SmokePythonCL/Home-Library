@@ -208,10 +208,24 @@ export function BookDetailPage() {
               <BookOpen className="w-10 h-10 text-[var(--ink-muted)]" />
             )}
           </div>
-          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)] font-medium cursor-pointer hover:underline">
-            <Camera className="w-3.5 h-3.5" /> Cambiar portada
-            <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
-          </label>
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)] font-medium cursor-pointer hover:underline">
+              <Camera className="w-3.5 h-3.5" /> Cambiar portada
+              <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
+            </label>
+            {book.cover_path && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.updateBook(bookId, { cover_path: null });
+                  await load();
+                }}
+                className="inline-flex items-center gap-1 text-xs text-red-600 dark:text-red-400 hover:underline"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Quitar
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="space-y-3">

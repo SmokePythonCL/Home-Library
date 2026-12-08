@@ -86,8 +86,6 @@ def _upgrade_google_cover(url: str | None) -> str | None:
         return None
     url = url.replace("http://", "https://")
     url = url.replace("&edge=curl", "")
-    if "zoom=1" in url:
-        url = url.replace("zoom=1", "zoom=2")
     return url
 
 
@@ -172,7 +170,7 @@ async def fetch_open_library(isbn13: str, client: httpx.AsyncClient) -> Metadata
         cover_url = (
             cover_obj.get("large")
             or cover_obj.get("medium")
-            or f"https://covers.openlibrary.org/b/isbn/{isbn13}-L.jpg?default=false"
+            or cover_obj.get("small")
         )
 
         description = None

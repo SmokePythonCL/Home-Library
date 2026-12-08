@@ -197,6 +197,7 @@ class BookUpdate(BaseModel):
     language: str | None = None
     description: str | None = None
     categories: list[str] | None = None
+    cover_path: str | None = None
     tag_ids: list[int] | None = None
 
 

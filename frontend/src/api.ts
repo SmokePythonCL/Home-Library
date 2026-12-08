@@ -96,6 +96,11 @@ export const api = {
     fd.append('file', file);
     return request<PhotoExtractResponse>('/api/books/extract-photo', { method: 'POST', body: fd });
   },
+  uploadTempCover: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ cover_path: string }>('/api/books/upload-cover', { method: 'POST', body: fd });
+  },
   uploadCover: (bookId: number, file: File) => {
     const fd = new FormData();
     fd.append('file', file);

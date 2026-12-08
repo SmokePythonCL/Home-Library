@@ -142,6 +142,9 @@ async def lookup_isbn(
         )
 
     external = await lookup_isbn_external(isbn13) if isbn13 else None
+    if external and external.cover_url:
+        cached = await download_and_save_cover(external.cover_url)
+        external.cover_url = cached
     return IsbnLookupResponse(
         isbn13=isbn13,
         isbn10=isbn10,
@@ -150,6 +153,20 @@ async def lookup_isbn(
         metadata=external,
         found_external=external is not None,
     )
+
+
+@router.post("/upload-cover")
+async def upload_temp_cover(
+    file: UploadFile = File(...),
+    _user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
+    cover_path = save_cover_bytes(raw)
+    if not cover_path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Imagen no válida")
+    return {"cover_path": cover_path}
 
 
 @router.post("/extract-photo", response_model=PhotoExtractResponse)
@@ -187,7 +204,10 @@ async def create_book(
 
     cover_path = payload.cover_path
     if not cover_path and payload.cover_url:
-        cover_path = await download_and_save_cover(payload.cover_url)
+        if payload.cover_url.startswith("/covers/"):
+            cover_path = payload.cover_url
+        else:
+            cover_path = await download_and_save_cover(payload.cover_url)
 
     book = Book(
         isbn13=isbn13,
@@ -274,6 +294,8 @@ async def update_book(
         book.description = payload.description.strip() or None
     if payload.categories is not None:
         book.categories = payload.categories
+    if "cover_path" in payload.model_fields_set:
+        book.cover_path = payload.cover_path
     if payload.tag_ids is not None:
         await db.execute(
             BookTag.__table__.delete().where(BookTag.book_id == book.id)

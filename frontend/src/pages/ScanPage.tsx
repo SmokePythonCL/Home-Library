@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  BookOpen,
   Camera,
   CheckCircle2,
   FileText,
@@ -9,6 +10,8 @@ import {
   Plus,
   ScanBarcode,
   Sparkles,
+  Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
@@ -63,6 +66,7 @@ export function ScanPage() {
   const [coverPath, setCoverPath] = useState('');
   const [source, setSource] = useState<'isbn' | 'ocr' | 'vlm' | 'manual'>('manual');
   const [saving, setSaving] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [savedBook, setSavedBook] = useState<Book | null>(null);
 
   useEffect(() => {
@@ -225,6 +229,7 @@ export function ScanPage() {
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setExtracting(true);
     setLookupError(null);
@@ -242,6 +247,29 @@ export function ScanPage() {
       setLookupError(err instanceof Error ? err.message : 'No se pudo procesar la imagen');
     } finally {
       setExtracting(false);
+    }
+  };
+
+  const handleRemoveCoverPhoto = () => {
+    setUploadedCoverPath(null);
+    setCoverPath('');
+    setCoverUrl('');
+  };
+
+  const handleFormCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingCover(true);
+    setLookupError(null);
+    try {
+      const res = await api.uploadTempCover(file);
+      setCoverPath(res.cover_path);
+      setCoverUrl('');
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'No se pudo subir la portada');
+    } finally {
+      setUploadingCover(false);
     }
   };
 
@@ -539,6 +567,32 @@ export function ScanPage() {
                 Motor usado: <span className="font-medium uppercase">{ocrEngine}</span>
               </div>
             )}
+            {uploadedCoverPath && (
+              <div className="pt-2 flex flex-col items-center gap-2">
+                <div className="relative">
+                  <img
+                    src={uploadedCoverPath}
+                    alt="Foto subida"
+                    className="w-24 h-34 object-cover rounded-xl border border-[var(--border)] shadow-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRemoveCoverPhoto}
+                    className="absolute -top-2 -right-2 p-1 rounded-full bg-red-600 text-white shadow hover:bg-red-700"
+                    title="Eliminar foto"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRemoveCoverPhoto}
+                  className="inline-flex items-center gap-1 text-xs text-red-600 dark:text-red-400 hover:underline"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Eliminar foto subida
+                </button>
+              </div>
+            )}
           </div>
 
           {ocrSuggestions.length > 0 && (
@@ -669,15 +723,56 @@ export function ScanPage() {
           onSubmit={handleSaveBook}
           className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="font-serif-editorial text-xl font-semibold">Datos del libro</h3>
-            {(coverPath || coverUrl) && (
-              <img
-                src={coverPath || coverUrl}
-                alt="Portada"
-                className="w-12 h-17 object-cover rounded-lg border border-[var(--border)]"
-              />
-            )}
+            <div className="flex items-center gap-3">
+              {coverPath || coverUrl ? (
+                <img
+                  src={coverPath || coverUrl}
+                  alt="Portada"
+                  onError={handleRemoveCoverPhoto}
+                  className="w-12 h-17 object-cover rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]"
+                />
+              ) : (
+                <div className="w-12 h-17 rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-elevated)] flex items-center justify-center text-[var(--ink-muted)]">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium cursor-pointer">
+                  {uploadingCover ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Subiendo...
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-3.5 h-3.5 text-[var(--accent)]" />{' '}
+                      {coverPath || coverUrl ? 'Cambiar foto' : 'Tomar foto de portada'}
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFormCoverUpload}
+                    disabled={uploadingCover}
+                    className="hidden"
+                  />
+                </label>
+
+                {(coverPath || coverUrl) && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveCoverPhoto}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-medium hover:bg-red-500/10"
+                    title="Eliminar portada"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Quitar
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

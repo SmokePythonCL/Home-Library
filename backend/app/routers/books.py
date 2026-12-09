@@ -25,6 +25,7 @@ from app.services.metadata import (
     lookup_isbn_external,
     normalize_isbn,
     save_cover_bytes,
+    search_metadata_by_text,
 )
 from app.services.vision import extract_book_from_photo
 
@@ -45,6 +46,8 @@ async def list_books(
     tag_id: int | None = Query(default=None),
     reading_status: str | None = Query(default=None),
     loaned_only: bool = Query(default=False),
+    without_cover: bool = Query(default=False),
+    sort: str = Query(default="recent", pattern="^(recent|title_asc|author_asc|year_desc)$"),
     language: str | None = Query(default=None),
     author: str | None = Query(default=None),
     limit: int = Query(default=60, ge=1, le=200),
@@ -89,6 +92,9 @@ async def list_books(
             Book.copies.any(Copy.loans.any(Loan.returned_at.is_(None)))
         )
 
+    if without_cover:
+        stmt = stmt.where(Book.cover_path.is_(None) | (Book.cover_path == ""))
+
     if language:
         stmt = stmt.where(Book.language == language.strip().lower())
 
@@ -99,12 +105,29 @@ async def list_books(
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = await db.scalar(count_stmt) or 0
 
-    stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc()).limit(limit).offset(offset)
+    if sort == "title_asc":
+        stmt = stmt.order_by(Book.title.asc(), Book.id.desc())
+    elif sort == "author_asc":
+        stmt = stmt.order_by(Book.authors_json.asc(), Book.title.asc())
+    elif sort == "year_desc":
+        stmt = stmt.order_by(Book.published_year.desc().nulls_last(), Book.title.asc())
+    else:
+        stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc())
+
+    stmt = stmt.limit(limit).offset(offset)
     books = (await db.execute(stmt)).scalars().all()
     return {
         "items": [serialize_book(b, current_user.id) for b in books],
         "total": total,
     }
+
+
+@router.get("/search-external")
+async def search_external_books(
+    q: str = Query(min_length=2),
+    _user: User = Depends(get_current_user),
+) -> list:
+    return await search_metadata_by_text(query_text=q, limit=6)
 
 
 @router.get("/lookup/{raw_isbn}", response_model=IsbnLookupResponse)
@@ -141,7 +164,7 @@ async def lookup_isbn(
             found_external=False,
         )
 
-    external = await lookup_isbn_external(isbn13) if isbn13 else None
+    external = await lookup_isbn_external(isbn13, isbn10) if isbn13 else None
     if external and external.cover_url:
         cached = await download_and_save_cover(external.cover_url)
         external.cover_url = cached

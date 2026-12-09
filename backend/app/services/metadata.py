@@ -265,29 +265,42 @@ def merge_metadata(candidates: list[MetadataCandidate]) -> MetadataCandidate | N
     return merged
 
 
-async def lookup_isbn_external(isbn13: str) -> MetadataCandidate | None:
+async def lookup_isbn_external(isbn13: str, isbn10: str | None = None) -> MetadataCandidate | None:
     async with httpx.AsyncClient(follow_redirects=True) as client:
         gb, ol = await asyncio.gather(
             fetch_google_books(isbn13, client),
             fetch_open_library(isbn13, client),
         )
-    return merge_metadata([gb, ol])
+        merged = merge_metadata([gb, ol])
+        if merged is None and isbn10:
+            gb10, ol10 = await asyncio.gather(
+                fetch_google_books(isbn10, client),
+                fetch_open_library(isbn10, client),
+            )
+            merged = merge_metadata([gb10, ol10])
+            if merged:
+                merged.isbn13 = isbn13
+                merged.isbn10 = isbn10
+    return merged
 
 
 async def search_metadata_by_text(
     title: str | None = None,
     authors: list[str] | None = None,
+    query_text: str | None = None,
     limit: int = 5,
 ) -> list[MetadataCandidate]:
-    query_parts: list[str] = []
-    if title:
-        query_parts.append(f'intitle:"{title.strip()}"')
-    if authors:
-        query_parts.append(f'inauthor:"{authors[0].strip()}"')
-    if not query_parts:
-        return []
-
-    query = " ".join(query_parts)
+    if query_text and query_text.strip():
+        query = query_text.strip()
+    else:
+        query_parts: list[str] = []
+        if title:
+            query_parts.append(f'intitle:"{title.strip()}"')
+        if authors:
+            query_parts.append(f'inauthor:"{authors[0].strip()}"')
+        if not query_parts:
+            return []
+        query = " ".join(query_parts)
     params: dict[str, str] = {"q": query, "maxResults": str(limit)}
     if settings.google_books_api_key:
         params["key"] = settings.google_books_api_key

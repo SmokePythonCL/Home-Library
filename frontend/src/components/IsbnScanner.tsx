@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Camera, Flashlight, FlashlightOff, RefreshCw, VideoOff, ZoomIn } from 'lucide-react';
+import {
+  Camera,
+  Flashlight,
+  FlashlightOff,
+  RefreshCw,
+  SwitchCamera,
+  VideoOff,
+  ZoomIn,
+} from 'lucide-react';
 
 interface IsbnScannerProps {
   active: boolean;
@@ -19,17 +27,42 @@ declare global {
   }
 }
 
-function extractValidIsbn13(raw: string): string | null {
-  const digits = raw.replace(/[^0-9]/g, '');
-  // Handle standard EAN-13 (13 digits) and EAN-13 + 2/5-digit addon (15 or 18 digits)
-  if (digits.length < 13) return null;
-  const candidate = digits.slice(0, 13);
-  if (!/^(978|979)\d{10}$/.test(candidate)) return null;
+function isValidIsbn10(code: string): boolean {
+  if (!/^\d{9}[\dX]$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 10; i++) {
+    const val = i === 9 && code[i] === 'X' ? 10 : Number(code[i]);
+    sum += val * (10 - i);
+  }
+  return sum % 11 === 0;
+}
+
+function isValidIsbn13(code: string): boolean {
+  if (!/^(978|979)\d{10}$/.test(code)) return false;
   let sum = 0;
   for (let i = 0; i < 13; i++) {
-    sum += Number(candidate[i]) * (i % 2 === 0 ? 1 : 3);
+    sum += Number(code[i]) * (i % 2 === 0 ? 1 : 3);
   }
-  return sum % 10 === 0 ? candidate : null;
+  return sum % 10 === 0;
+}
+
+function extractValidIsbn(raw: string): string | null {
+  const clean = raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+  // EAN-13 (with optional 2 or 5 digit price/edition add-on)
+  if (clean.length >= 13) {
+    const cand13 = clean.slice(0, 13);
+    if (isValidIsbn13(cand13)) return cand13;
+  }
+  // Exact ISBN-10 (e.g. 0399138250 or 843760494X)
+  if (clean.length === 10 && isValidIsbn10(clean)) {
+    return clean;
+  }
+  // 10 digits embedded after leading zero from UPC-A? Check trailing 10 chars if valid ISBN-10
+  if (clean.length === 12 && clean.startsWith('0')) {
+    const tail10 = clean.slice(2);
+    if (isValidIsbn10(tail10)) return tail10;
+  }
+  return null;
 }
 
 function playBeep() {
@@ -53,11 +86,18 @@ function playBeep() {
   }
 }
 
+const PREFERRED_CAM_KEY = 'hl-preferred-camera';
+
 export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fallbackContainerId = `html5-qr-${useId().replace(/:/g, '')}`;
   const lastDetectedRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const trackRef = useRef<MediaStreamTrack | null>(null);
+  const html5Ref = useRef<{
+    stop: () => Promise<void>;
+    clear: () => void;
+    applyVideoConstraints?: (c: MediaTrackConstraints) => Promise<void>;
+  } | null>(null);
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
 
@@ -65,19 +105,22 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
   const [error, setError] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [scanHint, setScanHint] = useState<string | null>(null);
-  const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
+    () => localStorage.getItem(PREFERRED_CAM_KEY) || ''
+  );
   const [engineLabel, setEngineLabel] = useState<string>('Iniciando cámara...');
   const [retryTick, setRetryTick] = useState(0);
 
   const handleCandidate = useCallback((raw: string): boolean => {
-    const isbn = extractValidIsbn13(raw);
+    const isbn = extractValidIsbn(raw);
     if (!isbn) {
       const clean = raw.replace(/[^0-9A-Za-z-]/g, '');
       if (clean.length >= 6) {
-        setScanHint(`Código detectado (${clean}), no es ISBN 978/979`);
+        setScanHint(`Código detectado (${clean}), no es ISBN válido`);
       }
       return false;
     }
@@ -93,11 +136,25 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     return true;
   }, []);
 
+  const refreshCameraList = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      // Prefer listing rear cameras if labels exist, otherwise all video inputs
+      const rear = videoInputs.filter((d) =>
+        /back|rear|environment|trasera|externa/i.test(d.label)
+      );
+      setCameras(rear.length > 0 ? rear : videoInputs);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const configureTrack = useCallback(async (track: MediaStreamTrack) => {
     trackRef.current = track;
     const caps = (track.getCapabilities ? track.getCapabilities() : {}) as Record<string, unknown>;
 
-    // Enable continuous autofocus if supported
     const focusModes = Array.isArray(caps.focusMode) ? (caps.focusMode as string[]) : [];
     if (focusModes.includes('continuous')) {
       await track
@@ -105,10 +162,6 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
         .catch(() => {});
     }
 
-    // Check torch
-    setTorchSupported(Boolean(caps.torch));
-
-    // Check zoom (helps keep phone further away so lens stays in focus)
     const z = caps.zoom as { min?: number; max?: number } | undefined;
     if (z && typeof z.min === 'number' && typeof z.max === 'number' && z.max > z.min) {
       setZoomRange({ min: z.min, max: z.max });
@@ -128,16 +181,19 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     let cancelled = false;
     let stream: MediaStream | null = null;
     let rafId = 0;
-    let html5Scanner: { stop: () => Promise<void>; clear: () => void } | null = null;
+    let html5Scanner: typeof html5Ref.current = null;
     let html5Started = false;
 
     setError(null);
     setScanHint(null);
     setTorchOn(false);
-    setTorchSupported(false);
     setZoomRange(null);
     setMode('starting');
     setEngineLabel('Iniciando cámara...');
+
+    const videoConstraint: MediaTrackConstraints = selectedDeviceId
+      ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
 
     const startCamera = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -163,14 +219,10 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
       if (canUseNative && window.BarcodeDetector) {
         try {
           const detector = new window.BarcodeDetector({
-            formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'],
+            formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39'],
           });
           stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
-            },
+            video: videoConstraint,
             audio: false,
           });
           if (cancelled) {
@@ -179,7 +231,8 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
           }
 
           setMode('native');
-          setEngineLabel('Cámara en vivo (BarcodeDetector)');
+          setEngineLabel('Cámara en vivo');
+          void refreshCameraList();
 
           if (videoRef.current) {
             videoRef.current.srcObject = stream;
@@ -215,6 +268,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
             stream = null;
           }
           if (cancelled) return;
+          // If saved deviceId no longer exists, clear it and retry default
+          if (selectedDeviceId) {
+            localStorage.removeItem(PREFERRED_CAM_KEY);
+            setSelectedDeviceId('');
+            return;
+          }
           console.warn('BarcodeDetector failed, falling back to html5-qrcode:', err);
         }
       }
@@ -226,12 +285,18 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
         const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
         if (cancelled) return;
         const qr = new Html5Qrcode(fallbackContainerId, {
-          formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+          ],
           verbose: false,
         });
         html5Scanner = qr;
+        html5Ref.current = qr;
         await qr.start(
-          { facingMode: 'environment' },
+          selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : { facingMode: 'environment' },
           {
             fps: 12,
             qrbox: (vw, vh) => ({
@@ -248,8 +313,8 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
           return;
         }
         html5Started = true;
+        void refreshCameraList();
 
-        // Grab track from html5-qrcode's video element for torch/zoom/focus
         const containerEl = document.getElementById(fallbackContainerId);
         const fbVideo = containerEl?.querySelector('video') as HTMLVideoElement | null;
         const fbStream = fbVideo?.srcObject as MediaStream | null;
@@ -278,6 +343,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
         stream.getTracks().forEach((t) => t.stop());
       }
       trackRef.current = null;
+      html5Ref.current = null;
       if (html5Scanner && html5Started) {
         html5Scanner
           .stop()
@@ -285,17 +351,65 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
           .catch(() => {});
       }
     };
-  }, [active, retryTick, fallbackContainerId, handleCandidate, configureTrack]);
+  }, [active, retryTick, selectedDeviceId, fallbackContainerId, handleCandidate, configureTrack, refreshCameraList]);
 
   const toggleTorch = async () => {
+    const next = !torchOn;
+    const track = trackRef.current;
+
+    try {
+      if (mode === 'fallback' && html5Ref.current?.applyVideoConstraints) {
+        await html5Ref.current.applyVideoConstraints({
+          advanced: [{ torch: next } as MediaTrackConstraintSet],
+        });
+        setTorchOn(next);
+        setScanHint(null);
+        return;
+      }
+      if (track) {
+        await track.applyConstraints({
+          advanced: [{ torch: next } as MediaTrackConstraintSet],
+        });
+        setTorchOn(next);
+        setScanHint(null);
+        return;
+      }
+      setScanHint('La cámara aún se está iniciando');
+    } catch {
+      setScanHint('Este lente no permite activar el flash; prueba cambiar de lente');
+    }
+  };
+
+  const triggerRefocus = async () => {
     const track = trackRef.current;
     if (!track) return;
+    const caps = (track.getCapabilities ? track.getCapabilities() : {}) as Record<string, unknown>;
+    const focusModes = Array.isArray(caps.focusMode) ? (caps.focusMode as string[]) : [];
     try {
-      const next = !torchOn;
-      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
-      setTorchOn(next);
+      if (focusModes.includes('single-shot')) {
+        await track.applyConstraints({
+          advanced: [{ focusMode: 'single-shot' } as MediaTrackConstraintSet],
+        });
+      }
+      if (focusModes.includes('continuous')) {
+        await track.applyConstraints({
+          advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+        });
+      }
+      setScanHint('Re-enfocando...');
+      setTimeout(() => setScanHint(null), 900);
     } catch {
-      // ignore torch failure
+      // ignore
+    }
+  };
+
+  const cycleCamera = () => {
+    if (cameras.length < 2) return;
+    const idx = cameras.findIndex((c) => c.deviceId === selectedDeviceId);
+    const nextCam = cameras[(idx + 1) % cameras.length];
+    if (nextCam?.deviceId) {
+      localStorage.setItem(PREFERRED_CAM_KEY, nextCam.deviceId);
+      setSelectedDeviceId(nextCam.deviceId);
     }
   };
 
@@ -323,7 +437,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     try {
       if (window.BarcodeDetector) {
         const detector = new window.BarcodeDetector({
-          formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'],
+          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39'],
         });
         const bitmap = await createImageBitmap(file);
         const codes = await detector.detect(bitmap);
@@ -341,7 +455,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
       document.body.appendChild(tempDiv);
       try {
         const scanner = new Html5Qrcode(tempId, {
-          formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+          ],
           verbose: false,
         });
         const decoded = await scanner.scanFile(file, false);
@@ -350,7 +469,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
       } finally {
         tempDiv.remove();
       }
-      setPhotoError('No se detectó un código ISBN (978/979) legible en la imagen.');
+      setPhotoError('No se detectó un código ISBN-10 o ISBN-13 legible en la imagen.');
     } catch {
       setPhotoError('No se detectó un código de barras ISBN válido en esa foto.');
     }
@@ -383,7 +502,10 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
           </div>
         </div>
       ) : (
-        <div className="relative rounded-2xl overflow-hidden bg-black border border-[var(--border)] aspect-[4/3] sm:aspect-video">
+        <div
+          onClick={triggerRefocus}
+          className="relative rounded-2xl overflow-hidden bg-black border border-[var(--border)] aspect-[4/3] sm:aspect-video cursor-pointer"
+        >
           <video
             ref={videoRef}
             autoPlay
@@ -403,18 +525,32 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="w-64 h-32 rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] flex items-end justify-center pb-2">
                 <span className="text-[11px] font-medium text-white/90 bg-black/50 px-2 py-0.5 rounded">
-                  Mantén 15–25 cm de distancia
+                  Toca para enfocar · 15–25 cm
                 </span>
               </div>
             </div>
           )}
 
-          {/* Status + Zoom + Flash */}
-          <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 z-10">
+          {/* Status + Lens + Zoom + Flash */}
+          <div
+            className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
             <span className="text-[11px] px-2.5 py-1 rounded-full bg-black/65 text-white/90 truncate">
               {engineLabel}
             </span>
             <div className="flex items-center gap-1.5">
+              {cameras.length > 1 && (
+                <button
+                  type="button"
+                  onClick={cycleCamera}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/65 text-white text-[11px] font-medium hover:bg-black/85"
+                  title="Cambiar lente de cámara"
+                >
+                  <SwitchCamera className="w-3.5 h-3.5" />
+                  Lente
+                </button>
+              )}
               {zoomRange && (
                 <button
                   type="button"
@@ -429,13 +565,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
               <button
                 type="button"
                 onClick={toggleTorch}
-                disabled={!torchSupported}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
                   torchOn
                     ? 'bg-amber-400 text-black'
                     : 'bg-black/65 text-white hover:bg-black/85'
-                } ${!torchSupported ? 'opacity-45 cursor-not-allowed' : ''}`}
-                title={torchSupported ? 'Activar o desactivar flash' : 'Flash no disponible en este lente'}
+                }`}
+                title="Activar o desactivar flash"
               >
                 {torchOn ? (
                   <>
@@ -451,7 +586,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
           </div>
 
           {scanHint && (
-            <div className="absolute bottom-3 inset-x-3 z-10 flex justify-center">
+            <div className="absolute bottom-3 inset-x-3 z-10 flex justify-center pointer-events-none">
               <span className="text-[11px] px-3 py-1 rounded-full bg-black/75 text-amber-300">
                 {scanHint}
               </span>

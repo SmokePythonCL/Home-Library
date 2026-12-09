@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,13 +9,22 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import init_db
 from app.routers import auth, books, import_export, loans, locations, reading, stats, tags
+from app.services.backup import weekly_backup_loop
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_dirs()
     await init_db()
-    yield
+    backup_task = asyncio.create_task(weekly_backup_loop())
+    try:
+        yield
+    finally:
+        backup_task.cancel()
+        try:
+            await backup_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

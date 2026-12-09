@@ -1,14 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Cpu, LogOut, Monitor, Moon, Sun, Trash2, UserPlus, Users } from 'lucide-react';
+import {
+  Archive,
+  Cpu,
+  Download,
+  LogOut,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Sun,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import type { User, VisionStatus } from '../types';
+import type { BackupStatus, User, VisionStatus } from '../types';
 
 export function SettingsPage() {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const [vision, setVision] = useState<VisionStatus | null>(null);
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [runningBackup, setRunningBackup] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
 
   const [newUsername, setNewUsername] = useState('');
@@ -20,7 +34,9 @@ export function SettingsPage() {
   const loadAdminData = useCallback(async () => {
     if (user?.role === 'admin') {
       try {
-        setUsers(await api.listUsers());
+        const [uList, bStatus] = await Promise.all([api.listUsers(), api.backupStatus()]);
+        setUsers(uList);
+        setBackup(bStatus);
       } catch {
         // ignore
       }
@@ -120,6 +136,68 @@ export function SettingsPage() {
                 ? 'VLM configurado con fallback automático a RapidOCR si no responde.'
                 : 'Para activar un modelo VLM local en tu NPU/GPU en el futuro, define LOCAL_VLM_BASE_URL en .env.'}
             </p>
+          </div>
+        </section>
+      )}
+
+      {/* Admin: Weekly Backup */}
+      {user?.role === 'admin' && backup && (
+        <section className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+          <h3 className="font-serif-editorial text-lg font-semibold flex items-center gap-2">
+            <Archive className="w-5 h-5 text-[var(--accent)]" /> Respaldo automático semanal (.zip)
+          </h3>
+          <p className="text-xs text-[var(--ink-muted)]">
+            Cada 7 días se genera un archivo <code>library-backup-latest.zip</code> con la base de
+            datos y todas las portadas, reemplazando automáticamente al respaldo anterior para no
+            acumular espacio.
+          </p>
+
+          <div className="text-sm space-y-1">
+            {backup.exists ? (
+              <>
+                <p>
+                  Último respaldo:{' '}
+                  <strong>
+                    {backup.updated_at ? new Date(backup.updated_at).toLocaleString() : '—'}
+                  </strong>{' '}
+                  ({(backup.size_bytes / (1024 * 1024)).toFixed(2)} MB)
+                </p>
+                {backup.next_due_at && (
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    Próximo respaldo automático: {new Date(backup.next_due_at).toLocaleDateString()}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-[var(--ink-muted)]">Aún no se ha generado el primer respaldo.</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={runningBackup}
+              onClick={async () => {
+                setRunningBackup(true);
+                try {
+                  setBackup(await api.runBackup());
+                } finally {
+                  setRunningBackup(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${runningBackup ? 'animate-spin' : ''}`} />
+              {runningBackup ? 'Generando...' : 'Generar respaldo ahora'}
+            </button>
+            <a
+              href="/api/system/backup/download"
+              download
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium hover:border-[var(--accent)]"
+            >
+              <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Descargar .zip
+            </a>
           </div>
         </section>
       )}

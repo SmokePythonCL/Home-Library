@@ -306,3 +306,48 @@ def test_excel_import_and_export(client):
         exp = client.get("/api/export", params={"format": fmt})
         assert exp.status_code == 200
         assert len(exp.content) > 10
+
+
+def test_catalog_sort_without_cover_stats_and_replacing_backup(client):
+    import zipfile
+    from app.config import settings
+
+    _setup_admin(client)
+
+    client.post("/api/books", json={"title": "Zorro", "authors": ["Isabel Allende"], "source": "manual"})
+    b2 = client.post("/api/books", json={"title": "Aura", "authors": ["Carlos Fuentes"], "source": "manual"}).json()
+    client.put(f"/api/books/{b2['id']}/reading", json={"status": "read", "rating": 5})
+
+    # Sort title_asc & without_cover
+    res = client.get("/api/books", params={"sort": "title_asc", "without_cover": "true"})
+    assert res.status_code == 200
+    items = res.json()["items"]
+    assert [i["title"] for i in items] == ["Aura", "Zorro"]
+
+    # Stats reading summary
+    st = client.get("/api/stats").json()
+    assert st["without_cover"] == 2
+    assert st["reading_counts"]["read"] == 1
+    assert st["avg_rating"] == 5.0
+    assert len(st["read_by_month"]) == 12
+    assert len(st["recent_finished"]) == 1
+
+    # Weekly backup replaces any older zip and never accumulates
+    backups_dir = settings.data_dir / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    (backups_dir / "old-backup-2025.zip").write_bytes(b"stale")
+
+    r1 = client.post("/api/system/backup/run")
+    assert r1.status_code == 200
+    assert r1.json()["exists"] is True
+
+    r2 = client.post("/api/system/backup/run")
+    assert r2.status_code == 200
+    zips = list(backups_dir.glob("*.zip"))
+    assert len(zips) == 1
+    assert zips[0].name == "library-backup-latest.zip"
+
+    dl = client.get("/api/system/backup/download")
+    assert dl.status_code == 200
+    with zipfile.ZipFile(BytesIO(dl.content)) as zf:
+        assert "library.db" in zf.namelist()

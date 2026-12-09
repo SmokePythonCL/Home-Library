@@ -133,10 +133,34 @@ export interface PhotoExtractResponse {
 export interface StatsResponse {
   total_books: number;
   total_copies: number;
+  without_cover: number;
   active_loans: number;
   overdue_loans: number;
   read_this_year: number;
+  avg_rating: number | null;
+  reading_counts: {
+    want_to_read: number;
+    reading: number;
+    read: number;
+    abandoned: number;
+  };
+  read_by_month: { month: number; count: number }[];
+  recent_finished: {
+    book_id: number;
+    title: string;
+    cover_path?: string | null;
+    rating?: number | null;
+    date: string;
+  }[];
   by_location: { id: number; name: string; count: number }[];
+}
+
+export interface BackupStatus {
+  exists: boolean;
+  updated_at: string | null;
+  size_bytes: number;
+  next_due_at: string | null;
+  interval_days: number;
 }
 
 export interface VisionStatus {

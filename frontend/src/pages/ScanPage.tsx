@@ -9,6 +9,7 @@ import {
   Loader2,
   Plus,
   ScanBarcode,
+  Search,
   Sparkles,
   Trash2,
   X,
@@ -50,6 +51,11 @@ export function ScanPage() {
   const [ocrEngine, setOcrEngine] = useState<string | null>(null);
   const [ocrSuggestions, setOcrSuggestions] = useState<MetadataCandidate[]>([]);
   const [uploadedCoverPath, setUploadedCoverPath] = useState<string | null>(null);
+
+  // Manual text search state
+  const [manualQuery, setManualQuery] = useState('');
+  const [searchingExternal, setSearchingExternal] = useState(false);
+  const [externalResults, setExternalResults] = useState<MetadataCandidate[]>([]);
 
   // Book Form state (shared by Individual/OCR/Manual)
   const [formOpen, setFormOpen] = useState(false);
@@ -630,6 +636,84 @@ export function ScanPage() {
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Manual search by title/author */}
+      {tab === 'manual' && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (manualQuery.trim().length < 2) return;
+              setSearchingExternal(true);
+              setLookupError(null);
+              try {
+                const res = await api.searchExternalBooks(manualQuery.trim());
+                setExternalResults(res);
+              } catch (err) {
+                setLookupError(
+                  err instanceof Error ? err.message : 'Error buscando en Google Books'
+                );
+              } finally {
+                setSearchingExternal(false);
+              }
+            }}
+            className="flex gap-2"
+          >
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]" />
+              <input
+                type="search"
+                value={manualQuery}
+                onChange={(e) => setManualQuery(e.target.value)}
+                placeholder="Buscar por título o autor (sin ISBN)..."
+                className="w-full pl-10 pr-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searchingExternal || manualQuery.trim().length < 2}
+              className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-sm font-medium disabled:opacity-50"
+            >
+              {searchingExternal ? 'Buscando...' : 'Buscar'}
+            </button>
+          </form>
+
+          {externalResults.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              {externalResults.map((s, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => {
+                    applyCandidate(s, 'manual', false);
+                    setExternalResults([]);
+                  }}
+                  className="text-left flex items-center gap-3 p-2.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] transition-colors"
+                >
+                  {s.cover_url && (
+                    <img
+                      src={s.cover_url}
+                      alt=""
+                      className="w-10 h-14 object-cover rounded-md shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-serif-editorial font-semibold text-sm truncate">
+                      {s.title}
+                    </div>
+                    <div className="text-xs text-[var(--ink-muted)] truncate">
+                      {s.authors.join(', ') || 'Autor desconocido'}
+                    </div>
+                    <div className="text-[11px] text-[var(--ink-muted)]">
+                      {[s.publisher, s.published_year].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                </button>
+              ))}
             </div>
           )}
         </div>

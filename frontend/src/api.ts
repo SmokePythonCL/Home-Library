@@ -1,9 +1,11 @@
 import type {
+  BackupStatus,
   Book,
   CopyItem,
   IsbnLookupResponse,
   LoanItem,
   LocationItem,
+  MetadataCandidate,
   PhotoExtractResponse,
   ReadingLog,
   StatsResponse,
@@ -91,6 +93,8 @@ export const api = {
   deleteBook: (id: number) => request<void>(`/api/books/${id}`, { method: 'DELETE' }),
   lookupIsbn: (isbn: string) =>
     request<IsbnLookupResponse>(`/api/books/lookup/${encodeURIComponent(isbn)}`),
+  searchExternalBooks: (q: string) =>
+    request<MetadataCandidate[]>(`/api/books/search-external?q=${encodeURIComponent(q)}`),
   extractPhoto: (file: File) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -178,4 +182,6 @@ export const api = {
   // Stats & System
   stats: () => request<StatsResponse>('/api/stats'),
   visionStatus: () => request<VisionStatus>('/api/system/vision-status'),
+  backupStatus: () => request<BackupStatus>('/api/system/backup/status'),
+  runBackup: () => request<BackupStatus>('/api/system/backup/run', { method: 'POST' }),
 };

@@ -6,10 +6,12 @@ import {
   Camera,
   Edit3,
   HandHeart,
+  Link2,
   Plus,
   RotateCcw,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { formatLocationLabel } from '../utils/format';
@@ -36,11 +38,25 @@ export function BookDetailPage() {
   // Edit modal
   const [editing, setEditing] = useState(false);
   const [eTitle, setETitle] = useState('');
+  const [eSubtitle, setESubtitle] = useState('');
+  const [eIsbn, setEIsbn] = useState('');
   const [eAuthors, setEAuthors] = useState('');
   const [ePublisher, setEPublisher] = useState('');
   const [eYear, setEYear] = useState('');
+  const [ePages, setEPages] = useState('');
+  const [eLang, setELang] = useState('');
   const [eDesc, setEDesc] = useState('');
   const [eTagIds, setETagIds] = useState<number[]>([]);
+  const [newTagInput, setNewTagInput] = useState('');
+
+  // Copy edit state
+  const [editingCopyId, setEditingCopyId] = useState<number | null>(null);
+  const [copyCondition, setCopyCondition] = useState<'nuevo' | 'bueno' | 'usado' | 'danado'>('bueno');
+  const [copyOwner, setCopyOwner] = useState('');
+  const [copyNotes, setCopyNotes] = useState('');
+  const [coverUrlOpen, setCoverUrlOpen] = useState(false);
+  const [coverUrlVal, setCoverUrlVal] = useState('');
+  const [coverUrlErr, setCoverUrlErr] = useState<string | null>(null);
 
   // Loan modal
   const [loanCopy, setLoanCopy] = useState<CopyItem | null>(null);
@@ -65,9 +81,13 @@ export function BookDetailPage() {
         setRNotes(b.reading.notes || '');
       }
       setETitle(b.title);
+      setESubtitle(b.subtitle || '');
+      setEIsbn(b.isbn13 || b.isbn10 || '');
       setEAuthors(b.authors.join(', '));
       setEPublisher(b.publisher || '');
       setEYear(b.published_year ? String(b.published_year) : '');
+      setEPages(b.page_count ? String(b.page_count) : '');
+      setELang(b.language || '');
       setEDesc(b.description || '');
       setETagIds(b.tags.map((t) => t.id));
     } finally {
@@ -97,17 +117,35 @@ export function BookDetailPage() {
     e.preventDefault();
     await api.updateBook(bookId, {
       title: eTitle.trim(),
+      subtitle: eSubtitle.trim() || null,
+      isbn13: eIsbn.trim() || null,
       authors: eAuthors
         .split(',')
         .map((a) => a.trim())
         .filter(Boolean),
       publisher: ePublisher.trim() || null,
       published_year: eYear ? Number(eYear) : null,
+      page_count: ePages ? Number(ePages) : null,
+      language: eLang.trim() || null,
       description: eDesc.trim() || null,
       tag_ids: eTagIds,
     });
     setEditing(false);
     await load();
+  };
+
+  const handleAddTagInEdit = async () => {
+    const name = newTagInput.trim();
+    if (!name) return;
+    const existing = allTags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (!eTagIds.includes(existing.id)) setETagIds((prev) => [...prev, existing.id]);
+    } else {
+      const created = await api.createTag({ name, color: '#B4533C' });
+      setAllTags((prev) => [...prev, created]);
+      setETagIds((prev) => [...prev, created.id]);
+    }
+    setNewTagInput('');
   };
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -209,11 +247,21 @@ export function BookDetailPage() {
               <BookOpen className="w-10 h-10 text-[var(--ink-muted)]" />
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)] font-medium cursor-pointer hover:underline">
-              <Camera className="w-3.5 h-3.5" /> Cambiar portada
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <label className="inline-flex items-center gap-1 text-xs text-[var(--accent)] font-medium cursor-pointer hover:underline">
+              <Camera className="w-3.5 h-3.5" /> Cambiar
               <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
             </label>
+            <button
+              type="button"
+              onClick={() => {
+                setCoverUrlOpen((v) => !v);
+                setCoverUrlErr(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs text-[var(--accent)] font-medium hover:underline"
+            >
+              <Link2 className="w-3.5 h-3.5" /> URL
+            </button>
             {book.cover_path && (
               <button
                 type="button"
@@ -227,6 +275,38 @@ export function BookDetailPage() {
               </button>
             )}
           </div>
+          {coverUrlOpen && (
+            <div className="w-full space-y-1.5">
+              <div className="flex gap-1.5">
+                <input
+                  type="url"
+                  value={coverUrlVal}
+                  onChange={(e) => setCoverUrlVal(e.target.value)}
+                  placeholder="https://..."
+                  className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setCoverUrlErr(null);
+                    try {
+                      const res = await api.uploadCoverFromUrl(coverUrlVal);
+                      await api.updateBook(bookId, { cover_path: res.cover_path });
+                      setCoverUrlOpen(false);
+                      setCoverUrlVal('');
+                      await load();
+                    } catch (err) {
+                      setCoverUrlErr(err instanceof Error ? err.message : 'Error');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-xs font-medium"
+                >
+                  OK
+                </button>
+              </div>
+              {coverUrlErr && <p className="text-[11px] text-red-500">{coverUrlErr}</p>}
+            </div>
+          )}
         </div>
 
         <div className="space-y-3">
@@ -290,69 +370,159 @@ export function BookDetailPage() {
           {book.copies.map((copy) => (
             <div
               key={copy.id}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]"
+              className="p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)] space-y-2.5"
             >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold">Ejemplar #{copy.copy_number}</span>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] capitalize">
-                    {copy.condition}
-                  </span>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">Ejemplar #{copy.copy_number}</span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] capitalize">
+                      {copy.condition}
+                    </span>
+                    {copy.owner_name && (
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        · De {copy.owner_name}
+                      </span>
+                    )}
+                    {copy.active_loan ? (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] font-medium">
+                        Prestado a {copy.active_loan.borrower_name}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] font-medium">
+                        Disponible
+                      </span>
+                    )}
+                  </div>
+                  {copy.notes && (
+                    <p className="text-xs text-[var(--ink-muted)]">{copy.notes}</p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={copy.location_id || ''}
+                    onChange={(e) => handleCopyLocation(copy.id, e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
+                  >
+                    <option value="">Sin ubicación</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {formatLocationLabel(l)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingCopyId === copy.id) {
+                        setEditingCopyId(null);
+                      } else {
+                        setEditingCopyId(copy.id);
+                        setCopyCondition(
+                          (copy.condition as 'nuevo' | 'bueno' | 'usado' | 'danado') || 'bueno'
+                        );
+                        setCopyOwner(copy.owner_name || '');
+                        setCopyNotes(copy.notes || '');
+                      }
+                    }}
+                    className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                    title="Editar detalles del ejemplar"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+
                   {copy.active_loan ? (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] font-medium">
-                      Prestado a {copy.active_loan.borrower_name}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleReturnLoan(copy.active_loan!.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--sage)] text-white text-xs font-medium"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Marcar devuelto
+                    </button>
                   ) : (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] font-medium">
-                      Disponible
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLoanCopy(copy)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium"
+                    >
+                      <HandHeart className="w-3.5 h-3.5" /> Prestar
+                    </button>
+                  )}
+
+                  {book.copies.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCopy(copy.id)}
+                      className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-500"
+                      title="Eliminar ejemplar"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={copy.location_id || ''}
-                  onChange={(e) => handleCopyLocation(copy.id, e.target.value)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
+              {editingCopyId === copy.id && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await api.updateCopy(bookId, copy.id, {
+                      condition: copyCondition,
+                      owner_name: copyOwner.trim() || null,
+                      notes: copyNotes.trim() || null,
+                    });
+                    setEditingCopyId(null);
+                    await load();
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border)]"
                 >
-                  <option value="">Sin ubicación</option>
-                  {locations.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {formatLocationLabel(l)}
-                    </option>
-                  ))}
-                </select>
-
-                {copy.active_loan ? (
-                  <button
-                    type="button"
-                    onClick={() => handleReturnLoan(copy.active_loan!.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--sage)] text-white text-xs font-medium"
+                  <select
+                    value={copyCondition}
+                    onChange={(e) =>
+                      setCopyCondition(
+                        e.target.value as 'nuevo' | 'bueno' | 'usado' | 'danado'
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" /> Marcar devuelto
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setLoanCopy(copy)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium"
-                  >
-                    <HandHeart className="w-3.5 h-3.5" /> Prestar
-                  </button>
-                )}
-
-                {book.copies.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteCopy(copy.id)}
-                    className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-500"
-                    title="Eliminar ejemplar"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+                    <option value="nuevo">Nuevo</option>
+                    <option value="bueno">Bueno</option>
+                    <option value="usado">Usado</option>
+                    <option value="danado">Dañado</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={copyOwner}
+                    onChange={(e) => setCopyOwner(e.target.value)}
+                    placeholder="Propietario (opcional)"
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={copyNotes}
+                    onChange={(e) => setCopyNotes(e.target.value)}
+                    placeholder="Notas (opcional)"
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
+                  />
+                  <div className="flex gap-1.5 justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCopyId(null)}
+                      className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-xs"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           ))}
         </div>
@@ -505,6 +675,26 @@ export function BookDetailPage() {
                 className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
               />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Subtítulo</label>
+                <input
+                  type="text"
+                  value={eSubtitle}
+                  onChange={(e) => setESubtitle(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">ISBN</label>
+                <input
+                  type="text"
+                  value={eIsbn}
+                  onChange={(e) => setEIsbn(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                />
+              </div>
+            </div>
             <div>
               <label className="block text-xs font-medium mb-1">Autores (coma)</label>
               <input
@@ -514,14 +704,14 @@ export function BookDetailPage() {
                 className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium mb-1">Editorial</label>
                 <input
                   type="text"
                   value={ePublisher}
                   onChange={(e) => setEPublisher(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
                 />
               </div>
               <div>
@@ -530,9 +720,27 @@ export function BookDetailPage() {
                   type="number"
                   value={eYear}
                   onChange={(e) => setEYear(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Páginas</label>
+                <input
+                  type="number"
+                  value={ePages}
+                  onChange={(e) => setEPages(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Idioma (ej. es, en)</label>
+              <input
+                type="text"
+                value={eLang}
+                onChange={(e) => setELang(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+              />
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">Sinopsis</label>
@@ -543,34 +751,73 @@ export function BookDetailPage() {
                 className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
               />
             </div>
-            {allTags.length > 0 && (
-              <div>
-                <label className="block text-xs font-medium mb-1">Etiquetas</label>
+            <div className="space-y-2">
+              <label className="block text-xs font-medium">Categorías / Etiquetas</label>
+              {eTagIds.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {allTags.map((t) => {
-                    const sel = eTagIds.includes(t.id);
+                  {eTagIds.map((tid) => {
+                    const t = allTags.find((x) => x.id === tid);
+                    if (!t) return null;
                     return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() =>
-                          setETagIds((prev) =>
-                            sel ? prev.filter((x) => x !== t.id) : [...prev, t.id]
-                          )
-                        }
-                        className={`text-xs px-2.5 py-1 rounded-full border ${
-                          sel
-                            ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                            : 'bg-[var(--surface)] border-[var(--border)]'
-                        }`}
+                      <span
+                        key={tid}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--accent)] text-white"
                       >
                         {t.name}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setETagIds((prev) => prev.filter((x) => x !== tid))}
+                          className="hover:opacity-75"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
                     );
                   })}
                 </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val && !eTagIds.includes(val)) setETagIds((prev) => [...prev, val]);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                >
+                  <option value="">Elegir etiqueta existente...</option>
+                  {allTags
+                    .filter((t) => !eTagIds.includes(t.id))
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddTagInEdit();
+                      }
+                    }}
+                    placeholder="Nueva etiqueta"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddTagInEdit()}
+                    className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
+                  >
+                    Agregar
+                  </button>
+                </div>
               </div>
-            )}
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

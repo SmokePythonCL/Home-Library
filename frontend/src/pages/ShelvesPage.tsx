@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Library, Plus, Tag, Trash2 } from 'lucide-react';
+import { Check, Edit3, Library, Plus, Tag, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { formatLocationLabel } from '../utils/format';
 import type { LocationItem, TagItem } from '../types';
@@ -11,6 +11,9 @@ export function ShelvesPage() {
   const [locName, setLocName] = useState('');
   const [locRoom, setLocRoom] = useState('');
   const [locShelf, setLocShelf] = useState('');
+  const [editingLocId, setEditingLocId] = useState<number | null>(null);
+  const [editLocName, setEditLocName] = useState('');
+  const [editLocRoom, setEditLocRoom] = useState('');
 
   const [tagName, setTagName] = useState('');
   const [tagColor, setTagColor] = useState('#B4533C');
@@ -90,29 +93,92 @@ export function ShelvesPage() {
         </form>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {locations.map((loc) => (
-            <div
-              key={loc.id}
-              className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]"
-            >
-              <div>
-                <div className="font-medium text-sm">{formatLocationLabel(loc)}</div>
-                <div className="text-xs text-[var(--ink-muted)]">
-                  {loc.copy_count} {loc.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await api.deleteLocation(loc.id);
+          {locations.map((loc) =>
+            editingLocId === loc.id ? (
+              <form
+                key={loc.id}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await api.updateLocation(loc.id, {
+                    name: editLocName.trim(),
+                    room: editLocRoom.trim(),
+                  });
+                  setEditingLocId(null);
                   await load();
                 }}
-                className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-500"
+                className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--accent)]"
               >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
+                <input
+                  type="text"
+                  required
+                  value={editLocName}
+                  onChange={(e) => setEditLocName(e.target.value)}
+                  placeholder="Ubicación"
+                  className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editLocRoom}
+                  onChange={(e) => setEditLocRoom(e.target.value)}
+                  placeholder="Habitación"
+                  className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+                />
+                <button
+                  type="submit"
+                  className="p-1.5 rounded-lg bg-[var(--sage)] text-white"
+                  title="Guardar"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingLocId(null)}
+                  className="p-1.5 rounded-lg border border-[var(--border)]"
+                  title="Cancelar"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : (
+              <div
+                key={loc.id}
+                className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]"
+              >
+                <div>
+                  <div className="font-medium text-sm">{formatLocationLabel(loc)}</div>
+                  <div className="text-xs text-[var(--ink-muted)]">
+                    {loc.copy_count} {loc.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingLocId(loc.id);
+                      setEditLocName(loc.name);
+                      setEditLocRoom(loc.room || '');
+                    }}
+                    className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                    title="Editar ubicación"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteLocation(loc.id);
+                      await load();
+                    }}
+                    className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-500"
+                    title="Eliminar ubicación"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )
+          )}
         </div>
       </section>
 

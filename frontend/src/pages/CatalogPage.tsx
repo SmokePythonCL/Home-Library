@@ -37,6 +37,8 @@ export function CatalogPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const PAGE_SIZE = 60;
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 220);
@@ -65,7 +67,8 @@ export function CatalogPage() {
         loaned_only: loanedOnly,
         without_cover: withoutCover,
         sort,
-        limit: 100,
+        limit: PAGE_SIZE,
+        offset: 0,
       })
       .then((res) => {
         if (!cancelled) {
@@ -80,6 +83,27 @@ export function CatalogPage() {
       cancelled = true;
     };
   }, [debouncedQ, locationId, tagId, readingStatus, loanedOnly, withoutCover, sort]);
+
+  const handleLoadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await api.listBooks({
+        q: debouncedQ,
+        location_id: locationId ? Number(locationId) : undefined,
+        tag_id: tagId ? Number(tagId) : undefined,
+        reading_status: readingStatus || undefined,
+        loaned_only: loanedOnly,
+        without_cover: withoutCover,
+        sort,
+        limit: PAGE_SIZE,
+        offset: books.length,
+      });
+      setBooks((prev) => [...prev, ...res.items]);
+      setTotal(res.total);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const activeFiltersCount =
     (locationId ? 1 : 0) +
@@ -438,6 +462,21 @@ export function CatalogPage() {
               {books.map((book) => (
                 <BookCard key={book.id} book={book} viewMode="list" />
               ))}
+            </div>
+          )}
+
+          {books.length < total && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={handleLoadMore}
+                className="px-5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] text-sm font-medium disabled:opacity-50"
+              >
+                {loadingMore
+                  ? 'Cargando...'
+                  : `Cargar más libros (${books.length} de ${total})`}
+              </button>
             </div>
           )}
         </>

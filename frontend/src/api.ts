@@ -67,6 +67,11 @@ export const api = {
     request<User>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   me: () => request<User>('/api/auth/me'),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listUsers: () => request<User[]>('/api/users'),
   createUser: (body: {
     username: string;
@@ -105,6 +110,11 @@ export const api = {
     fd.append('file', file);
     return request<{ cover_path: string }>('/api/books/upload-cover', { method: 'POST', body: fd });
   },
+  uploadCoverFromUrl: (url: string) =>
+    request<{ cover_path: string }>('/api/books/upload-cover-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
   uploadCover: (bookId: number, file: File) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -131,8 +141,13 @@ export const api = {
 
   // Locations & Tags
   listLocations: () => request<LocationItem[]>('/api/locations'),
-  createLocation: (body: { name: string; room?: string; shelf?: string; description?: string }) =>
+  createLocation: (body: { name: string; room: string; shelf?: string; description?: string }) =>
     request<LocationItem>('/api/locations', { method: 'POST', body: JSON.stringify(body) }),
+  updateLocation: (
+    id: number,
+    body: { name?: string; room?: string; shelf?: string; description?: string }
+  ) =>
+    request<LocationItem>(`/api/locations/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteLocation: (id: number) => request<void>(`/api/locations/${id}`, { method: 'DELETE' }),
 
   listTags: () => request<TagItem[]>('/api/tags'),

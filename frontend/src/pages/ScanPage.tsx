@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FileText,
   Layers,
+  Link2,
   Loader2,
   Plus,
   ScanBarcode,
@@ -76,6 +77,9 @@ export function ScanPage() {
   const [source, setSource] = useState<'isbn' | 'ocr' | 'vlm' | 'manual'>('manual');
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverUrlInputOpen, setCoverUrlInputOpen] = useState(false);
+  const [coverUrlInput, setCoverUrlInput] = useState('');
+  const [newTagInput, setNewTagInput] = useState('');
   const [savedBook, setSavedBook] = useState<Book | null>(null);
 
   useEffect(() => {
@@ -264,6 +268,38 @@ export function ScanPage() {
     }
   };
 
+  const handleFormCoverUrlImport = async () => {
+    const trimmed = coverUrlInput.trim();
+    if (!trimmed) return;
+    setUploadingCover(true);
+    setLookupError(null);
+    try {
+      const res = await api.uploadCoverFromUrl(trimmed);
+      setCoverPath(res.cover_path);
+      setCoverUrl('');
+      setCoverUrlInput('');
+      setCoverUrlInputOpen(false);
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'No se pudo importar la portada desde URL');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleAddCustomTag = () => {
+    const name = newTagInput.trim();
+    if (!name) return;
+    const existing = tags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (!selectedTagIds.includes(existing.id)) {
+        setSelectedTagIds((prev) => [...prev, existing.id]);
+      }
+    } else if (!categories.some((c) => c.toLowerCase() === name.toLowerCase())) {
+      setCategories((prev) => [...prev, name]);
+    }
+    setNewTagInput('');
+  };
+
   const handleRemoveCoverPhoto = () => {
     setUploadedCoverPath(null);
     setCoverPath('');
@@ -329,9 +365,26 @@ export function ScanPage() {
         auto_tags: true,
       });
       setSavedBook(created);
-      api.listTags().then(setTags).catch(() => {});
       setFormOpen(false);
       setNotFoundIsbn(null);
+      setTitle('');
+      setSubtitle('');
+      setAuthorsText('');
+      setIsbn13('');
+      setPublisher('');
+      setPublishedYear('');
+      setPageCount('');
+      setDescription('');
+      setCategories([]);
+      setSelectedTagIds([]);
+      setCoverPath('');
+      setCoverUrl('');
+      setUploadedCoverPath(null);
+      setFormLocationId('');
+      setCoverUrlInput('');
+      setCoverUrlInputOpen(false);
+      setNewTagInput('');
+      api.listTags().then(setTags).catch(() => {});
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : 'Error al guardar el libro');
     } finally {
@@ -397,67 +450,43 @@ export function ScanPage() {
         </button>
       </div>
 
-      {/* Burst Mode & Tags bar */}
-      {(tab === 'isbn' || tags.length > 0) && (
-        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-          {tab === 'isbn' && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={burstMode}
-                  onChange={(e) => setBurstMode(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span className="flex items-center gap-1.5 text-sm font-medium">
-                  <Zap className="w-4 h-4 text-[var(--accent)]" />
-                  Modo Ráfaga (Lote masivo)
-                </span>
-              </label>
+      {/* Burst Mode bar (only on ISBN tab) */}
+      {tab === 'isbn' && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={burstMode}
+                onChange={(e) => setBurstMode(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              <span className="flex items-center gap-1.5 text-sm font-medium">
+                <Zap className="w-4 h-4 text-[var(--accent)]" />
+                Modo Ráfaga (Lote masivo)
+              </span>
+            </label>
 
-              {burstMode && (
-                <div className="sm:w-72">
-                  <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                    Estantería por defecto para el lote
-                  </label>
-                  <select
-                    value={defaultLocationId}
-                    onChange={(e) => setDefaultLocationId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
-                  >
-                    <option value="">Sin ubicación asignada</option>
-                    {locations.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {formatLocationLabel(l)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {tags.map((t) => {
-                const selected = selectedTagIds.includes(t.id);
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => toggleTag(t.id)}
-                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                      selected
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                        : 'bg-[var(--surface-elevated)] border-[var(--border)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {t.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+            {burstMode && (
+              <div className="sm:w-72">
+                <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                  Estantería por defecto para el lote
+                </label>
+                <select
+                  value={defaultLocationId}
+                  onChange={(e) => setDefaultLocationId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                >
+                  <option value="">Sin ubicación asignada</option>
+                  {locations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {formatLocationLabel(l)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -876,9 +905,37 @@ export function ScanPage() {
                     <Trash2 className="w-3.5 h-3.5" /> Quitar
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setCoverUrlInputOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-[var(--accent)]" /> Desde URL
+                </button>
               </div>
             </div>
           </div>
+
+          {coverUrlInputOpen && (
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={coverUrlInput}
+                onChange={(e) => setCoverUrlInput(e.target.value)}
+                placeholder="https://ejemplo.com/portada.jpg"
+                className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs sm:text-sm"
+              />
+              <button
+                type="button"
+                disabled={uploadingCover || !coverUrlInput.trim()}
+                onClick={handleFormCoverUrlImport}
+                className="px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
+              >
+                Importar
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="sm:col-span-2">
@@ -982,15 +1039,35 @@ export function ScanPage() {
               />
             </div>
 
-            {categories.length > 0 && (
-              <div className="sm:col-span-2 space-y-1.5">
-                <label className="block text-xs font-medium text-[var(--ink-muted)]">
-                  Etiquetas sugeridas desde ISBN (se crearán automáticamente)
-                </label>
+            <div className="sm:col-span-2 space-y-2">
+              <label className="block text-xs font-medium">Categorías / Etiquetas</label>
+
+              {/* Selected existing tags + suggested/new category chips */}
+              {(selectedTagIds.length > 0 || categories.length > 0) && (
                 <div className="flex flex-wrap gap-1.5">
+                  {selectedTagIds.map((tid) => {
+                    const tag = tags.find((t) => t.id === tid);
+                    if (!tag) return null;
+                    return (
+                      <span
+                        key={`tag-${tid}`}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--accent)] text-white"
+                      >
+                        {tag.name}
+                        <button
+                          type="button"
+                          onClick={() => toggleTag(tid)}
+                          className="hover:opacity-75"
+                          title="Quitar etiqueta"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
                   {categories.map((cat, idx) => (
                     <span
-                      key={`${cat}-${idx}`}
+                      key={`cat-${cat}-${idx}`}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)]"
                     >
                       {cat}
@@ -1007,8 +1084,53 @@ export function ScanPage() {
                     </span>
                   ))}
                 </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val && !selectedTagIds.includes(val)) {
+                      setSelectedTagIds((prev) => [...prev, val]);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                >
+                  <option value="">Elegir etiqueta existente...</option>
+                  {tags
+                    .filter((t) => !selectedTagIds.includes(t.id))
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomTag();
+                      }
+                    }}
+                    placeholder="Nueva etiqueta (ej. Novela)"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTag}
+                    className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
+                  >
+                    Agregar
+                  </button>
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -55,6 +55,29 @@ def _extract_isbn_from_text(text: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+_LOWER_WORDS = {
+    "a", "al", "con", "de", "del", "e", "el", "en", "la", "las", "los",
+    "o", "para", "por", "sin", "sobre", "u", "un", "una", "unas", "unos", "y",
+    "and", "for", "in", "of", "on", "the", "to",
+}
+
+
+def _smart_title_case(text: str | None) -> str | None:
+    if not text:
+        return None
+    words = text.strip().split()
+    if not words:
+        return None
+    out: list[str] = []
+    for i, w in enumerate(words):
+        low = w.lower()
+        if i > 0 and low in _LOWER_WORDS:
+            out.append(low)
+        else:
+            out.append(low[:1].upper() + low[1:])
+    return " ".join(out)
+
+
 def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]]) -> tuple[MetadataCandidate, str]:
     """Infer title, author, publisher, and ISBN from RapidOCR bounding boxes."""
     cleaned: list[dict[str, Any]] = []
@@ -134,9 +157,9 @@ def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]
         MetadataCandidate(
             isbn13=isbn13,
             isbn10=isbn10,
-            title=title or None,
-            authors=authors,
-            publisher=publisher,
+            title=_smart_title_case(title) if title else None,
+            authors=[a for a in (_smart_title_case(x) for x in authors) if a],
+            publisher=_smart_title_case(publisher) if publisher else None,
             published_year=published_year,
             providers=["rapidocr"],
         ),

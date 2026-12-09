@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Archive,
+  CheckCircle2,
   Cpu,
   Download,
+  KeyRound,
   LogOut,
   Monitor,
   Moon,
@@ -30,6 +32,11 @@ export function SettingsPage() {
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<'member' | 'admin'>('member');
   const [userError, setUserError] = useState<string | null>(null);
+
+  const [curPassword, setCurPassword] = useState('');
+  const [nextPassword, setNextPassword] = useState('');
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwErr, setPwErr] = useState<string | null>(null);
 
   const loadAdminData = useCallback(async () => {
     if (user?.role === 'admin') {
@@ -114,6 +121,62 @@ export function SettingsPage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Change Own Password */}
+      <section className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+        <h3 className="font-serif-editorial text-lg font-semibold flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-[var(--accent)]" /> Cambiar mi contraseña
+        </h3>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setPwMsg(null);
+            setPwErr(null);
+            try {
+              await api.changePassword({
+                current_password: curPassword,
+                new_password: nextPassword,
+              });
+              setCurPassword('');
+              setNextPassword('');
+              setPwMsg('Contraseña actualizada correctamente.');
+            } catch (err) {
+              setPwErr(err instanceof Error ? err.message : 'Error al cambiar contraseña');
+            }
+          }}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-2xl"
+        >
+          <input
+            type="password"
+            required
+            placeholder="Contraseña actual"
+            value={curPassword}
+            onChange={(e) => setCurPassword(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+          />
+          <input
+            type="password"
+            required
+            minLength={6}
+            placeholder="Nueva contraseña (mín. 6)"
+            value={nextPassword}
+            onChange={(e) => setNextPassword(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-sm font-medium"
+          >
+            Actualizar
+          </button>
+        </form>
+        {pwMsg && (
+          <p className="text-xs text-[var(--sage)] flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4" /> {pwMsg}
+          </p>
+        )}
+        {pwErr && <p className="text-xs text-red-500">{pwErr}</p>}
       </section>
 
       {/* Vision Engine Status */}

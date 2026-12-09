@@ -13,7 +13,13 @@ from app.auth import (
 )
 from app.database import get_db
 from app.models import User
-from app.schemas import CreateUserRequest, LoginRequest, SetupRequest, UserPublic
+from app.schemas import (
+    ChangePasswordRequest,
+    CreateUserRequest,
+    LoginRequest,
+    SetupRequest,
+    UserPublic,
+)
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -83,6 +89,22 @@ async def logout(response: Response) -> dict[str, bool]:
 @router.get("/auth/me", response_model=UserPublic)
 async def get_me(current_user: User = Depends(get_current_user)) -> User:
     return current_user
+
+
+@router.post("/auth/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La contraseña actual es incorrecta",
+        )
+    current_user.password_hash = hash_password(payload.new_password)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/users", response_model=list[UserPublic])

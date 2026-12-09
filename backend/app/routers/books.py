@@ -178,6 +178,8 @@ async def lookup_isbn(
     )
 
 
+from pydantic import BaseModel
+
 @router.post("/upload-cover")
 async def upload_temp_cover(
     file: UploadFile = File(...),
@@ -189,6 +191,30 @@ async def upload_temp_cover(
     cover_path = save_cover_bytes(raw)
     if not cover_path:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Imagen no válida")
+    return {"cover_path": cover_path}
+
+
+class CoverUrlPayload(BaseModel):
+    url: str
+
+
+@router.post("/upload-cover-url")
+async def upload_temp_cover_from_url(
+    payload: CoverUrlPayload,
+    _user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    url = payload.url.strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La URL debe comenzar con http:// o https://",
+        )
+    cover_path = await download_and_save_cover(url)
+    if not cover_path:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No se pudo descargar una imagen válida desde esa URL",
+        )
     return {"cover_path": cover_path}
 
 

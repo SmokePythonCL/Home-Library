@@ -9,7 +9,112 @@ from PIL import Image
 from app.config import settings
 from app.schemas import MetadataCandidate
 
-HTTP_TIMEOUT = 5.0
+HTTP_TIMEOUT = 10.0
+
+IGNORED_CATEGORIES = {
+    "accessible book",
+    "protected daisy",
+    "in library",
+    "internet archive",
+    "lending library",
+    "overdrive",
+    "large type books",
+    "open library staff picks",
+}
+
+CATEGORY_ES_MAP: dict[str, str] = {
+    "fiction": "Ficción",
+    "juvenile fiction": "Ficción juvenil",
+    "young adult fiction": "Literatura juvenil",
+    "science fiction": "Ciencia ficción",
+    "fantasy": "Fantasía",
+    "mystery": "Misterio",
+    "mystery & detective": "Misterio y detectives",
+    "thrillers": "Suspenso",
+    "suspense": "Suspenso",
+    "horror": "Terror",
+    "romance": "Romance",
+    "historical fiction": "Novela histórica",
+    "adventure": "Aventura",
+    "action & adventure": "Acción y aventura",
+    "classics": "Clásicos",
+    "short stories": "Cuentos",
+    "poetry": "Poesía",
+    "drama": "Teatro",
+    "comics & graphic novels": "Cómics y novela gráfica",
+    "humor": "Humor",
+    "history": "Historia",
+    "biography & autobiography": "Biografía",
+    "biography": "Biografía",
+    "philosophy": "Filosofía",
+    "psychology": "Psicología",
+    "self-help": "Autoayuda",
+    "business & economics": "Negocios y economía",
+    "economics": "Economía",
+    "computers": "Computación",
+    "technology & engineering": "Tecnología e ingeniería",
+    "science": "Ciencia",
+    "mathematics": "Matemáticas",
+    "medical": "Medicina",
+    "health & fitness": "Salud y bienestar",
+    "cooking": "Cocina",
+    "art": "Arte",
+    "music": "Música",
+    "architecture": "Arquitectura",
+    "performing arts": "Artes escénicas",
+    "religion": "Religión",
+    "social science": "Ciencias sociales",
+    "political science": "Ciencias políticas",
+    "education": "Educación",
+    "law": "Derecho",
+    "travel": "Viajes",
+    "sports & recreation": "Deportes",
+    "nature": "Naturaleza",
+    "pets": "Mascotas",
+    "gardening": "Jardinería",
+    "family & relationships": "Familia",
+    "true crime": "Crónica policial",
+    "literary criticism": "Crítica literaria",
+    "language arts & disciplines": "Lenguaje y literatura",
+    "foreign language study": "Idiomas",
+    "reference": "Referencia",
+    "study aids": "Material de estudio",
+    "body, mind & spirit": "Cuerpo y mente",
+    "crafts & hobbies": "Manualidades",
+    "games & activities": "Juegos",
+    "house & home": "Hogar",
+    "american fiction": "Ficción estadounidense",
+    "english fiction": "Ficción inglesa",
+    "spanish fiction": "Ficción en español",
+    "latin american fiction": "Ficción latinoamericana",
+}
+
+
+def translate_categories_es(categories: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in categories:
+        cat = str(raw).strip()
+        if not cat:
+            continue
+        low = cat.lower()
+        if low in IGNORED_CATEGORIES or len(cat) > 45:
+            continue
+        # Handle BISAC paths like "Fiction / Science Fiction / General"
+        parts = [p.strip() for p in re.split(r"\s*/\s*", cat) if p.strip()]
+        chosen = None
+        for part in reversed(parts):
+            p_low = part.lower()
+            if p_low in ("general", "spanish"):
+                continue
+            chosen = CATEGORY_ES_MAP.get(p_low, part)
+            break
+        if not chosen:
+            chosen = CATEGORY_ES_MAP.get(low, cat)
+        if chosen.lower() not in seen:
+            seen.add(chosen.lower())
+            result.append(chosen)
+    return result
 
 
 def clean_isbn(raw: str | None) -> str:
@@ -262,7 +367,43 @@ def merge_metadata(candidates: list[MetadataCandidate]) -> MetadataCandidate | N
             merged.cover_url = c.cover_url
 
     merged.providers = seen_providers
+    merged.categories = translate_categories_es(merged.categories)
     return merged
+
+
+async def fetch_open_library_isbn_json(isbn: str, client: httpx.AsyncClient) -> MetadataCandidate | None:
+    try:
+        resp = await client.get(f"https://openlibrary.org/isbn/{isbn}.json", timeout=HTTP_TIMEOUT)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        title = data.get("title")
+        if not title:
+            return None
+        isbn13_list = data.get("isbn_13") or []
+        isbn10_list = data.get("isbn_10") or []
+        isbn13 = isbn13_list[0] if isbn13_list else (isbn if len(isbn) == 13 else None)
+        isbn10 = isbn10_list[0] if isbn10_list else (isbn if len(isbn) == 10 else None)
+        if not isbn13 and isbn10 and is_valid_isbn10(isbn10):
+            isbn13 = isbn10_to_13(isbn10)
+        covers = data.get("covers") or []
+        cover_url = f"https://covers.openlibrary.org/b/id/{covers[0]}-L.jpg" if covers else None
+        publishers = data.get("publishers") or []
+        return MetadataCandidate(
+            isbn13=isbn13,
+            isbn10=isbn10,
+            title=title,
+            subtitle=data.get("subtitle"),
+            authors=[],
+            publisher=publishers[0] if publishers else None,
+            published_year=_extract_year(data.get("publish_date")),
+            page_count=data.get("number_of_pages"),
+            categories=translate_categories_es([str(s) for s in (data.get("subjects") or [])[:5]]),
+            cover_url=cover_url,
+            providers=["open_library"],
+        )
+    except Exception:
+        return None
 
 
 async def lookup_isbn_external(isbn13: str, isbn10: str | None = None) -> MetadataCandidate | None:
@@ -278,9 +419,13 @@ async def lookup_isbn_external(isbn13: str, isbn10: str | None = None) -> Metada
                 fetch_open_library(isbn10, client),
             )
             merged = merge_metadata([gb10, ol10])
-            if merged:
-                merged.isbn13 = isbn13
-                merged.isbn10 = isbn10
+        if merged is None:
+            fb13 = await fetch_open_library_isbn_json(isbn13, client)
+            fb10 = await fetch_open_library_isbn_json(isbn10, client) if (fb13 is None and isbn10) else None
+            merged = merge_metadata([fb13, fb10])
+        if merged:
+            merged.isbn13 = merged.isbn13 or isbn13
+            merged.isbn10 = merged.isbn10 or isbn10
     return merged
 
 
@@ -339,7 +484,7 @@ async def search_metadata_by_text(
                             page_count=vi.get("pageCount"),
                             language=vi.get("language"),
                             description=vi.get("description"),
-                            categories=[str(c) for c in (vi.get("categories") or [])],
+                            categories=translate_categories_es([str(c) for c in (vi.get("categories") or [])]),
                             cover_url=_upgrade_google_cover(cover),
                             providers=["google_books"],
                         )

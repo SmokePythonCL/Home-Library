@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { formatLocationLabel } from '../utils/format';
 import { BookCard } from '../components/BookCard';
 import type { Book, LocationItem, StatsResponse, TagItem } from '../types';
 
@@ -321,7 +322,7 @@ export function CatalogPage() {
             <option value="">Todas las estanterías</option>
             {locations.map((l) => (
               <option key={l.id} value={l.id}>
-                {l.name} ({l.copy_count})
+                {formatLocationLabel(l)} ({l.copy_count})
               </option>
             ))}
           </select>

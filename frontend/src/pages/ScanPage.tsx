@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
+import { formatLocationLabel } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
 import type { Book, LocationItem, MetadataCandidate, TagItem } from '../types';
 
@@ -37,6 +38,7 @@ export function ScanPage() {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
   const [defaultLocationId, setDefaultLocationId] = useState<string>('');
+  const [formLocationId, setFormLocationId] = useState<string>('');
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
 
   // Lookup state (individual)
@@ -214,7 +216,9 @@ export function ScanPage() {
       } else if (res.found_external && res.metadata) {
         applyCandidate(res.metadata, 'isbn');
       } else {
-        setNotFoundIsbn(res.isbn13 || code);
+        const displayIsbn =
+          res.isbn10 && res.isbn13 ? `${res.isbn10} / ${res.isbn13}` : res.isbn13 || code;
+        setNotFoundIsbn(displayIsbn);
         setIsbn13(res.isbn13 || code);
         setTitle('');
         setAuthorsText('');
@@ -320,7 +324,7 @@ export function ScanPage() {
         cover_url: coverPath ? null : coverUrl.trim() || null,
         cover_path: coverPath || null,
         source,
-        location_id: defaultLocationId ? Number(defaultLocationId) : null,
+        location_id: formLocationId ? Number(formLocationId) : null,
         tag_ids: selectedTagIds,
         auto_tags: true,
       });
@@ -393,29 +397,11 @@ export function ScanPage() {
         </button>
       </div>
 
-      {/* Default Location & Tags */}
-      <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex-1">
-            <label className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
-              Estantería por defecto
-            </label>
-            <select
-              value={defaultLocationId}
-              onChange={(e) => setDefaultLocationId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
-            >
-              <option value="">Sin ubicación asignada</option>
-              {locations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
+      {/* Burst Mode & Tags bar */}
+      {(tab === 'isbn' || tags.length > 0) && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
           {tab === 'isbn' && (
-            <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <label className="flex items-center gap-2.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -425,35 +411,55 @@ export function ScanPage() {
                 />
                 <span className="flex items-center gap-1.5 text-sm font-medium">
                   <Zap className="w-4 h-4 text-[var(--accent)]" />
-                  Modo Ráfaga (Lote)
+                  Modo Ráfaga (Lote masivo)
                 </span>
               </label>
+
+              {burstMode && (
+                <div className="sm:w-72">
+                  <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                    Estantería por defecto para el lote
+                  </label>
+                  <select
+                    value={defaultLocationId}
+                    onChange={(e) => setDefaultLocationId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+                  >
+                    <option value="">Sin ubicación asignada</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {formatLocationLabel(l)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {tags.map((t) => {
+                const selected = selectedTagIds.includes(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => toggleTag(t.id)}
+                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                      selected
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--surface-elevated)] border-[var(--border)] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {t.name}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
-
-        {tags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {tags.map((t) => {
-              const selected = selectedTagIds.includes(t.id);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => toggleTag(t.id)}
-                  className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                    selected
-                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                      : 'bg-[var(--surface-elevated)] border-[var(--border)] text-[var(--ink-muted)]'
-                  }`}
-                >
-                  {t.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      )}
 
       {/* TAB 1: ISBN Scanner */}
       {tab === 'isbn' && (
@@ -648,17 +654,24 @@ export function ScanPage() {
         </div>
       )}
 
-      {/* TAB 3: Manual search by title/author */}
+      {/* TAB 3: Manual search by title, author or ISBN */}
       {tab === 'manual' && (
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (manualQuery.trim().length < 2) return;
+              const trimmed = manualQuery.trim();
+              if (trimmed.length < 2) return;
+              const cleanedIsbn = trimmed.replace(/[^0-9Xx]/g, '');
+              if (/^(\d{9}[\dXx]|97[89]\d{10})$/.test(cleanedIsbn)) {
+                setExternalResults([]);
+                await handleIndividualIsbn(trimmed);
+                return;
+              }
               setSearchingExternal(true);
               setLookupError(null);
               try {
-                const res = await api.searchExternalBooks(manualQuery.trim());
+                const res = await api.searchExternalBooks(trimmed);
                 setExternalResults(res);
               } catch (err) {
                 setLookupError(
@@ -676,16 +689,16 @@ export function ScanPage() {
                 type="search"
                 value={manualQuery}
                 onChange={(e) => setManualQuery(e.target.value)}
-                placeholder="Buscar por título o autor (sin ISBN)..."
+                placeholder="Buscar por título, autor o ISBN..."
                 className="w-full pl-10 pr-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
               />
             </div>
             <button
               type="submit"
-              disabled={searchingExternal || manualQuery.trim().length < 2}
+              disabled={searchingExternal || lookingUp || manualQuery.trim().length < 2}
               className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-sm font-medium disabled:opacity-50"
             >
-              {searchingExternal ? 'Buscando...' : 'Buscar'}
+              {searchingExternal || lookingUp ? 'Buscando...' : 'Buscar'}
             </button>
           </form>
 
@@ -943,6 +956,21 @@ export function ScanPage() {
                   className="w-full px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
                 />
               </div>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium mb-1">Estantería / Ubicación</label>
+              <select
+                value={formLocationId}
+                onChange={(e) => setFormLocationId(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+              >
+                <option value="">Sin ubicación asignada</option>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {formatLocationLabel(l)}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium mb-1">Sinopsis / Descripción</label>

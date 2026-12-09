@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
+import { formatLocationLabel } from '../utils/format';
 import type { Book, CopyItem, LocationItem, TagItem } from '../types';
 
 export function BookDetailPage() {
@@ -318,7 +319,7 @@ export function BookDetailPage() {
                   <option value="">Sin ubicación</option>
                   {locations.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.name}
+                      {formatLocationLabel(l)}
                     </option>
                   ))}
                 </select>

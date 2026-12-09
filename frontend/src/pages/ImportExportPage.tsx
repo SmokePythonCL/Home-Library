@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { api } from '../api';
+import { formatLocationLabel } from '../utils/format';
 import type { LocationItem } from '../types';
 
 const FIELD_LABELS: Record<string, string> = {
@@ -250,7 +251,7 @@ export function ImportExportPage() {
                     <option value="">Ninguna</option>
                     {locations.map((l) => (
                       <option key={l.id} value={l.id}>
-                        {l.name}
+                        {formatLocationLabel(l)}
                       </option>
                     ))}
                   </select>

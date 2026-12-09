@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Library, Plus, Tag, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { formatLocationLabel } from '../utils/format';
 import type { LocationItem, TagItem } from '../types';
 
 export function ShelvesPage() {
@@ -29,7 +30,7 @@ export function ShelvesPage() {
     if (!locName.trim()) return;
     await api.createLocation({
       name: locName.trim(),
-      room: locRoom.trim() || undefined,
+      room: locRoom.trim(),
       shelf: locShelf.trim() || undefined,
     });
     setLocName('');
@@ -69,14 +70,15 @@ export function ShelvesPage() {
             required
             value={locName}
             onChange={(e) => setLocName(e.target.value)}
-            placeholder="Nombre (ej. Living - Estante 2)"
+            placeholder="Ubicación / Estante * (ej. Estante 2)"
             className="sm:col-span-2 px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
           />
           <input
             type="text"
+            required
             value={locRoom}
             onChange={(e) => setLocRoom(e.target.value)}
-            placeholder="Habitación (opcional)"
+            placeholder="Habitación * (ej. Living)"
             className="px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
           />
           <button
@@ -94,9 +96,8 @@ export function ShelvesPage() {
               className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]"
             >
               <div>
-                <div className="font-medium text-sm">{loc.name}</div>
+                <div className="font-medium text-sm">{formatLocationLabel(loc)}</div>
                 <div className="text-xs text-[var(--ink-muted)]">
-                  {loc.room ? `${loc.room} · ` : ''}
                   {loc.copy_count} {loc.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
                 </div>
               </div>

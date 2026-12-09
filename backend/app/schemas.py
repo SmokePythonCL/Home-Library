@@ -36,7 +36,7 @@ class CreateUserRequest(BaseModel):
 # --- Locations & Tags ---
 class LocationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    room: str | None = None
+    room: str = Field(min_length=1, max_length=100)
     shelf: str | None = None
     description: str | None = None
 

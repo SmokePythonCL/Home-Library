@@ -96,10 +96,23 @@ export const api = {
   updateBook: (id: number, body: Record<string, unknown>) =>
     request<Book>(`/api/books/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteBook: (id: number) => request<void>(`/api/books/${id}`, { method: 'DELETE' }),
+  bulkUpdateBooks: (body: {
+    book_ids: number[];
+    location_id?: number | null;
+    add_tag_id?: number | null;
+  }) =>
+    request<{ updated: number }>('/api/books/bulk-update', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   lookupIsbn: (isbn: string) =>
     request<IsbnLookupResponse>(`/api/books/lookup/${encodeURIComponent(isbn)}`),
   searchExternalBooks: (q: string) =>
     request<MetadataCandidate[]>(`/api/books/search-external?q=${encodeURIComponent(q)}`),
+  searchCovers: (q: string) =>
+    request<{ title?: string; authors: string[]; cover_url: string }[]>(
+      `/api/books/search-covers?q=${encodeURIComponent(q)}`
+    ),
   extractPhoto: (file: File) => {
     const fd = new FormData();
     fd.append('file', file);

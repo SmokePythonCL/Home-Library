@@ -130,6 +130,29 @@ async def search_external_books(
     return await search_metadata_by_text(query_text=q, limit=6)
 
 
+@router.get("/search-covers")
+async def search_book_covers(
+    q: str = Query(min_length=2),
+    _user: User = Depends(get_current_user),
+) -> list[dict[str, str | list[str] | None]]:
+    candidates = await search_metadata_by_text(query_text=q, limit=8)
+    covers: list[dict[str, str | list[str] | None]] = []
+    seen_urls: set[str] = set()
+    for c in candidates:
+        if c.cover_url and c.cover_url not in seen_urls:
+            seen_urls.add(c.cover_url)
+            covers.append(
+                {
+                    "title": c.title,
+                    "authors": c.authors,
+                    "cover_url": c.cover_url,
+                }
+            )
+        if len(covers) >= 6:
+            break
+    return covers
+
+
 @router.get("/lookup/{raw_isbn}", response_model=IsbnLookupResponse)
 async def lookup_isbn(
     raw_isbn: str,
@@ -196,6 +219,43 @@ async def upload_temp_cover(
 
 class CoverUrlPayload(BaseModel):
     url: str
+
+
+class BulkBookUpdatePayload(BaseModel):
+    book_ids: list[int]
+    location_id: int | None = None
+    add_tag_id: int | None = None
+
+
+@router.post("/bulk-update")
+async def bulk_update_books(
+    payload: BulkBookUpdatePayload,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    if not payload.book_ids:
+        return {"updated": 0}
+
+    if "location_id" in payload.model_fields_set:
+        copies_res = await db.execute(
+            select(Copy).where(Copy.book_id.in_(payload.book_ids))
+        )
+        for c in copies_res.scalars().all():
+            c.location_id = payload.location_id
+
+    if payload.add_tag_id is not None:
+        existing_links = await db.execute(
+            select(BookTag.book_id).where(
+                (BookTag.book_id.in_(payload.book_ids))
+                & (BookTag.tag_id == payload.add_tag_id)
+            )
+        )
+        already = {row[0] for row in existing_links.fetchall()}
+        for bid in set(payload.book_ids) - already:
+            db.add(BookTag(book_id=bid, tag_id=payload.add_tag_id))
+
+    await db.commit()
+    return {"updated": len(set(payload.book_ids))}
 
 
 @router.post("/upload-cover-url")

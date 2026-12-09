@@ -1,5 +1,7 @@
 import asyncio
+import html
 from io import BytesIO
+import json
 import re
 import uuid
 
@@ -406,6 +408,239 @@ async def fetch_open_library_isbn_json(isbn: str, client: httpx.AsyncClient) -> 
         return None
 
 
+def _title_case_es(text: str | None) -> str | None:
+    if not text:
+        return None
+    lower_words = {
+        "a", "al", "con", "de", "del", "e", "el", "en", "la", "las", "los",
+        "o", "para", "por", "sin", "sobre", "u", "un", "una", "unas", "unos", "y",
+    }
+    words = text.strip().split()
+    if not words:
+        return None
+    out: list[str] = []
+    for i, w in enumerate(words):
+        low = w.lower()
+        if i > 0 and low in lower_words:
+            out.append(low)
+        else:
+            out.append(low[:1].upper() + low[1:])
+    return " ".join(out)
+
+
+def _clean_bnc_author(raw: str) -> str:
+    # Remove trailing MARC lifespan dates like ", 1956-" or ", 1920-1990"
+    cleaned = re.sub(r",?\s*\d{4}-\d{0,4}\s*\.?$", "", raw).strip().rstrip(",")
+    if "," in cleaned:
+        parts = [p.strip() for p in cleaned.split(",", 1)]
+        if len(parts) == 2 and parts[0] and parts[1]:
+            return f"{parts[1]} {parts[0]}"
+    return cleaned
+
+
+async def fetch_buscalibre_chile(
+    isbn13: str, isbn10: str | None = None
+) -> MetadataCandidate | None:
+    """Fallback 1: Parse Schema.org Book JSON-LD from Buscalibre Chile."""
+    query_isbn = isbn13 or isbn10
+    if not query_isbn:
+        return None
+    headers = {"User-Agent": "HomeLibrary/1.0 (personal catalog lookup)"}
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True, timeout=8.0, headers=headers
+        ) as client:
+            resp = await client.get(
+                "https://www.buscalibre.cl/libros/search", params={"q": query_isbn}
+            )
+            if resp.status_code != 200:
+                return None
+
+            blocks = re.findall(
+                r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+                resp.text,
+                re.S | re.I,
+            )
+            for block in blocks:
+                try:
+                    data = json.loads(block.strip())
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                raw_type = data.get("@type")
+                types = raw_type if isinstance(raw_type, list) else [raw_type]
+                if "Book" not in types:
+                    continue
+
+                found_isbns = {
+                    clean_isbn(str(data.get("isbn") or "")),
+                    clean_isbn(str(data.get("gtin13") or "")),
+                }
+                expected = {x for x in (isbn13, isbn10) if x}
+                if not (found_isbns & expected):
+                    continue
+
+                title_raw = html.unescape(str(data.get("name") or "")).strip()
+                if not title_raw:
+                    continue
+                # Preserve capitalization if already mixed case; normalize if all lower/upper
+                title = (
+                    _title_case_es(title_raw)
+                    if title_raw.islower() or title_raw.isupper()
+                    else title_raw
+                )
+
+                authors: list[str] = []
+                raw_author = data.get("author")
+                author_items = raw_author if isinstance(raw_author, list) else ([raw_author] if raw_author else [])
+                for item in author_items:
+                    aname = item.get("name") if isinstance(item, dict) else str(item)
+                    if aname:
+                        aname = html.unescape(str(aname)).strip()
+                        if aname.islower() or aname.isupper():
+                            aname = _title_case_es(aname) or aname
+                        authors.append(aname)
+
+                pub_raw = data.get("publisher")
+                publisher = (
+                    pub_raw.get("name") if isinstance(pub_raw, dict) else (str(pub_raw) if pub_raw else None)
+                )
+                if publisher:
+                    publisher = html.unescape(publisher).strip()
+                    if publisher.islower() or publisher.isupper():
+                        publisher = _title_case_es(publisher)
+
+                desc = html.unescape(str(data.get("description") or "")).strip() or None
+                image = data.get("image")
+                if isinstance(image, list):
+                    image = image[0] if image else None
+
+                return MetadataCandidate(
+                    isbn13=isbn13,
+                    isbn10=isbn10,
+                    title=title,
+                    authors=authors,
+                    publisher=publisher,
+                    language=data.get("inLanguage") or "es",
+                    description=desc,
+                    cover_url=str(image) if image else None,
+                    providers=["buscalibre_cl"],
+                )
+    except Exception:
+        return None
+    return None
+
+
+async def fetch_biblioteca_nacional(
+    isbn13: str, isbn10: str | None = None
+) -> MetadataCandidate | None:
+    """Fallback 2: Query Biblioteca Nacional de Chile (Primo REST API)."""
+    query_isbn = isbn13 or isbn10
+    if not query_isbn:
+        return None
+    base = "https://descubre.bibliotecanacional.cl/primo_library/libweb/webservices/rest/v1"
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    try:
+        async with httpx.AsyncClient(
+            verify=False, follow_redirects=True, timeout=8.0, headers=headers
+        ) as client:
+            jwt_resp = await client.get(
+                f"{base}/guestJwt/BNC",
+                params={"isGuest": "true", "lang": "es_CL", "viewId": "BNC"},
+            )
+            if jwt_resp.status_code != 200:
+                return None
+            token = jwt_resp.text.strip().strip('"')
+            auth_headers = {"Authorization": f"Bearer {token}"}
+
+            search_resp = await client.get(
+                f"{base}/pnxs",
+                params={
+                    "q": f"any,contains,{query_isbn}",
+                    "vid": "BNC",
+                    "inst": "BNC",
+                    "tab": "bnc_tab",
+                    "scope": "bnc_completo",
+                    "limit": "3",
+                },
+                headers=auth_headers,
+            )
+            if search_resp.status_code != 200:
+                return None
+            docs = search_resp.json().get("docs") or []
+            if not docs:
+                return None
+
+            doc_url = docs[0].get("@id")
+            if not doc_url:
+                return None
+            full_resp = await client.get(doc_url, headers=auth_headers)
+            if full_resp.status_code != 200:
+                return None
+            rec = full_resp.json()
+
+            rec_isbns = {
+                clean_isbn(str(x))
+                for x in ((rec.get("isbn") or []) + (rec.get("isbn10") or []))
+            }
+            expected = {x for x in (isbn13, isbn10) if x}
+            if rec_isbns and not (rec_isbns & expected):
+                return None
+
+            raw_title = rec.get("title")
+            if isinstance(raw_title, list):
+                raw_title = raw_title[0] if raw_title else None
+            if not raw_title:
+                return None
+            title = str(raw_title).strip().rstrip(" /:")
+
+            raw_creators = rec.get("creator") or rec.get("au") or []
+            if isinstance(raw_creators, str):
+                raw_creators = [raw_creators]
+            authors = [_clean_bnc_author(str(a)) for a in raw_creators if a]
+
+            raw_pub = rec.get("publisher")
+            if isinstance(raw_pub, list):
+                raw_pub = raw_pub[0] if raw_pub else None
+            publisher = str(raw_pub).strip() if raw_pub else None
+
+            raw_date = rec.get("date") or rec.get("creationdate")
+            if isinstance(raw_date, list):
+                raw_date = raw_date[0] if raw_date else None
+            published_year = _extract_year(raw_date)
+
+            page_count = None
+            for fmt in rec.get("format") or []:
+                m = re.search(r"(\d+)\s*p\b", str(fmt), re.I)
+                if m:
+                    page_count = int(m.group(1))
+                    break
+
+            raw_lang = rec.get("language")
+            if isinstance(raw_lang, list):
+                raw_lang = raw_lang[0] if raw_lang else None
+            lang_map = {"spa": "es", "eng": "en", "fre": "fr", "por": "pt", "ita": "it", "ger": "de"}
+            language = lang_map.get(str(raw_lang).lower(), str(raw_lang).lower()) if raw_lang else None
+
+            subjects = [str(s) for s in ((rec.get("subject") or []) + (rec.get("topic") or []))[:5]]
+
+            return MetadataCandidate(
+                isbn13=isbn13,
+                isbn10=isbn10,
+                title=title,
+                authors=authors,
+                publisher=publisher,
+                published_year=published_year,
+                page_count=page_count,
+                language=language,
+                categories=translate_categories_es(subjects),
+                providers=["biblioteca_nacional_cl"],
+            )
+    except Exception:
+        return None
+
+
 async def lookup_isbn_external(isbn13: str, isbn10: str | None = None) -> MetadataCandidate | None:
     async with httpx.AsyncClient(follow_redirects=True) as client:
         gb, ol = await asyncio.gather(
@@ -423,9 +658,16 @@ async def lookup_isbn_external(isbn13: str, isbn10: str | None = None) -> Metada
             fb13 = await fetch_open_library_isbn_json(isbn13, client)
             fb10 = await fetch_open_library_isbn_json(isbn10, client) if (fb13 is None and isbn10) else None
             merged = merge_metadata([fb13, fb10])
-        if merged:
-            merged.isbn13 = merged.isbn13 or isbn13
-            merged.isbn10 = merged.isbn10 or isbn10
+
+    # Chilean portals fallback: 1) Buscalibre Chile, 2) Biblioteca Nacional de Chile
+    if merged is None:
+        merged = await fetch_buscalibre_chile(isbn13, isbn10)
+    if merged is None:
+        merged = await fetch_biblioteca_nacional(isbn13, isbn10)
+
+    if merged:
+        merged.isbn13 = merged.isbn13 or isbn13
+        merged.isbn10 = merged.isbn10 or isbn10
     return merged
 
 

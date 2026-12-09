@@ -10,6 +10,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ScanPage } from './pages/ScanPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
+import { ShelfPrintPage } from './pages/ShelfPrintPage';
 import { ShelvesPage } from './pages/ShelvesPage';
 
 function AppRoutes() {
@@ -39,6 +40,7 @@ function AppRoutes() {
         <Route path="/books/:id" element={<BookDetailPage />} />
         <Route path="/loans" element={<LoansPage />} />
         <Route path="/shelves" element={<ShelvesPage />} />
+        <Route path="/shelves/:id/print" element={<ShelfPrintPage />} />
         <Route path="/import-export" element={<ImportExportPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -351,3 +351,49 @@ def test_catalog_sort_without_cover_stats_and_replacing_backup(client):
     assert dl.status_code == 200
     with zipfile.ZipFile(BytesIO(dl.content)) as zf:
         assert "library.db" in zf.namelist()
+
+
+def test_chilean_isbn_fallbacks_buscalibre_and_bnc(client):
+    import asyncio
+    from app.services.metadata import lookup_isbn_external
+
+    bc_cand = MetadataCandidate(
+        isbn13="9789562825801",
+        title="Imágenes Letales",
+        authors=["Michel Bonnefoy"],
+        publisher="Lom",
+        providers=["buscalibre_cl"],
+    )
+    bnc_cand = MetadataCandidate(
+        isbn13="9789562825801",
+        title="Imágenes letales",
+        authors=["Michel Bonnefoy"],
+        published_year=2004,
+        providers=["biblioteca_nacional_cl"],
+    )
+
+    with (
+        patch("app.services.metadata.fetch_google_books", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_open_library", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_open_library_isbn_json", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_buscalibre_chile", new=AsyncMock(return_value=bc_cand)) as mock_bc,
+        patch("app.services.metadata.fetch_biblioteca_nacional", new=AsyncMock(return_value=bnc_cand)) as mock_bnc,
+    ):
+        res1 = asyncio.run(lookup_isbn_external("9789562825801"))
+        assert res1 is not None
+        assert res1.providers == ["buscalibre_cl"]
+        assert mock_bc.await_count == 1
+        assert mock_bnc.await_count == 0
+
+    with (
+        patch("app.services.metadata.fetch_google_books", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_open_library", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_open_library_isbn_json", new=AsyncMock(return_value=None)),
+        patch("app.services.metadata.fetch_buscalibre_chile", new=AsyncMock(return_value=None)) as mock_bc2,
+        patch("app.services.metadata.fetch_biblioteca_nacional", new=AsyncMock(return_value=bnc_cand)) as mock_bnc2,
+    ):
+        res2 = asyncio.run(lookup_isbn_external("9789562825801"))
+        assert res2 is not None
+        assert res2.providers == ["biblioteca_nacional_cl"]
+        assert mock_bc2.await_count == 1
+        assert mock_bnc2.await_count == 1

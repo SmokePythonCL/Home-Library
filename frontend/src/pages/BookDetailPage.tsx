@@ -7,8 +7,10 @@ import {
   Edit3,
   HandHeart,
   Link2,
+  Loader2,
   Plus,
   RotateCcw,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -57,6 +59,10 @@ export function BookDetailPage() {
   const [coverUrlOpen, setCoverUrlOpen] = useState(false);
   const [coverUrlVal, setCoverUrlVal] = useState('');
   const [coverUrlErr, setCoverUrlErr] = useState<string | null>(null);
+  const [searchingCovers, setSearchingCovers] = useState(false);
+  const [coverCandidates, setCoverCandidates] = useState<
+    { title?: string; authors: string[]; cover_url: string }[]
+  >([]);
 
   // Loan modal
   const [loanCopy, setLoanCopy] = useState<CopyItem | null>(null);
@@ -276,14 +282,70 @@ export function BookDetailPage() {
             )}
           </div>
           {coverUrlOpen && (
-            <div className="w-full space-y-1.5">
+            <div className="w-full space-y-2 p-2.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)]">
+              <button
+                type="button"
+                disabled={searchingCovers}
+                onClick={async () => {
+                  setSearchingCovers(true);
+                  setCoverUrlErr(null);
+                  try {
+                    const q = [book.title, book.authors[0]].filter(Boolean).join(' ');
+                    const res = await api.searchCovers(q);
+                    setCoverCandidates(res);
+                    if (res.length === 0) setCoverUrlErr('Sin resultados');
+                  } catch (err) {
+                    setCoverUrlErr(err instanceof Error ? err.message : 'Error');
+                  } finally {
+                    setSearchingCovers(false);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--sage)] text-white text-xs font-medium disabled:opacity-50"
+              >
+                {searchingCovers ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Buscando...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" /> Buscar automática
+                  </>
+                )}
+              </button>
+
+              {coverCandidates.length > 0 && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {coverCandidates.map((c, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={async () => {
+                        setCoverUrlErr(null);
+                        try {
+                          const res = await api.uploadCoverFromUrl(c.cover_url);
+                          await api.updateBook(bookId, { cover_path: res.cover_path });
+                          setCoverUrlOpen(false);
+                          setCoverCandidates([]);
+                          await load();
+                        } catch (err) {
+                          setCoverUrlErr(err instanceof Error ? err.message : 'Error');
+                        }
+                      }}
+                      className="aspect-[2/3] rounded overflow-hidden border border-[var(--border)] hover:border-[var(--accent)]"
+                    >
+                      <img src={c.cover_url} alt="" className="w-full h-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <div className="flex gap-1.5">
                 <input
                   type="url"
                   value={coverUrlVal}
                   onChange={(e) => setCoverUrlVal(e.target.value)}
                   placeholder="https://..."
-                  className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs"
+                  className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
                 />
                 <button
                   type="button"
@@ -294,6 +356,7 @@ export function BookDetailPage() {
                       await api.updateBook(bookId, { cover_path: res.cover_path });
                       setCoverUrlOpen(false);
                       setCoverUrlVal('');
+                      setCoverCandidates([]);
                       await load();
                     } catch (err) {
                       setCoverUrlErr(err instanceof Error ? err.message : 'Error');

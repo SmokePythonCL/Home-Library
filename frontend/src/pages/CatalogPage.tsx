@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   BookOpen,
+  CheckSquare,
   LayoutGrid,
   List,
   Plus,
@@ -19,6 +20,10 @@ import type { Book, LocationItem, StatsResponse, TagItem } from '../types';
 const MONTH_LABELS = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
 export function CatalogPage() {
+  const [searchParams] = useSearchParams();
+  const initialLoc = searchParams.get('location_id') || '';
+  const initialTag = searchParams.get('tag_id') || '';
+
   const [books, setBooks] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<StatsResponse | null>(null);
@@ -27,17 +32,22 @@ export function CatalogPage() {
 
   const [q, setQ] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
-  const [locationId, setLocationId] = useState<string>('');
-  const [tagId, setTagId] = useState<string>('');
+  const [locationId, setLocationId] = useState<string>(initialLoc);
+  const [tagId, setTagId] = useState<string>(initialTag);
   const [readingStatus, setReadingStatus] = useState<string>('');
   const [loanedOnly, setLoanedOnly] = useState(false);
   const [withoutCover, setWithoutCover] = useState(false);
   const [sort, setSort] = useState<'recent' | 'title_asc' | 'author_asc' | 'year_desc'>('recent');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(initialLoc || initialTag));
   const [statsOpen, setStatsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkLocId, setBulkLocId] = useState<string>('');
+  const [bulkTagId, setBulkTagId] = useState<string>('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const PAGE_SIZE = 60;
 
   useEffect(() => {
@@ -102,6 +112,80 @@ export function CatalogPage() {
       setTotal(res.total);
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleQuickReading = async (
+    bookId: number,
+    status: 'want_to_read' | 'reading' | 'read' | 'abandoned'
+  ) => {
+    const updated = await api.upsertReading(bookId, { status });
+    setBooks((prev) =>
+      prev.map((b) => (b.id === bookId ? { ...b, reading: updated } : b))
+    );
+  };
+
+  const handleBulkMoveLocation = async () => {
+    if (!selectedIds.length || !bulkLocId) return;
+    setBulkBusy(true);
+    try {
+      await api.bulkUpdateBooks({
+        book_ids: selectedIds,
+        location_id: bulkLocId === 'none' ? null : Number(bulkLocId),
+      });
+      setSelectionMode(false);
+      setSelectedIds([]);
+      setBulkLocId('');
+      const res = await api.listBooks({
+        q: debouncedQ,
+        location_id: locationId ? Number(locationId) : undefined,
+        tag_id: tagId ? Number(tagId) : undefined,
+        reading_status: readingStatus || undefined,
+        loaned_only: loanedOnly,
+        without_cover: withoutCover,
+        sort,
+        limit: PAGE_SIZE,
+        offset: 0,
+      });
+      setBooks(res.items);
+      setTotal(res.total);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkAddTag = async () => {
+    if (!selectedIds.length || !bulkTagId) return;
+    setBulkBusy(true);
+    try {
+      await api.bulkUpdateBooks({
+        book_ids: selectedIds,
+        add_tag_id: Number(bulkTagId),
+      });
+      setSelectionMode(false);
+      setSelectedIds([]);
+      setBulkTagId('');
+      const res = await api.listBooks({
+        q: debouncedQ,
+        location_id: locationId ? Number(locationId) : undefined,
+        tag_id: tagId ? Number(tagId) : undefined,
+        reading_status: readingStatus || undefined,
+        loaned_only: loanedOnly,
+        without_cover: withoutCover,
+        sort,
+        limit: PAGE_SIZE,
+        offset: 0,
+      });
+      setBooks(res.items);
+      setTotal(res.total);
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -311,6 +395,23 @@ export function CatalogPage() {
           )}
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            setSelectionMode((v) => !v);
+            setSelectedIds([]);
+          }}
+          className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+            selectionMode
+              ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+              : 'bg-[var(--surface)] border-[var(--border)]'
+          }`}
+          title="Selección en lote"
+        >
+          <CheckSquare className="w-4 h-4" />
+          <span className="hidden sm:inline">Lote</span>
+        </button>
+
         <div className="flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5">
           <button
             type="button"
@@ -416,6 +517,73 @@ export function CatalogPage() {
         </div>
       )}
 
+      {/* Bulk Action Bar */}
+      {selectionMode && (
+        <div className="p-3.5 rounded-2xl bg-[var(--surface)] border border-[var(--accent)]/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs sm:text-sm">
+            <span className="font-semibold text-[var(--accent)]">
+              {selectedIds.length} seleccionado(s)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedIds(
+                  selectedIds.length === books.length ? [] : books.map((b) => b.id)
+                )
+              }
+              className="text-xs underline text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              {selectedIds.length === books.length ? 'Deseleccionar' : 'Seleccionar visibles'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={bulkLocId}
+              onChange={(e) => setBulkLocId(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs"
+            >
+              <option value="">Mover a estantería...</option>
+              <option value="none">Sin ubicación</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {formatLocationLabel(l)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!selectedIds.length || !bulkLocId || bulkBusy}
+              onClick={handleBulkMoveLocation}
+              className="px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
+            >
+              Mover
+            </button>
+
+            <select
+              value={bulkTagId}
+              onChange={(e) => setBulkTagId(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs"
+            >
+              <option value="">Agregar etiqueta...</option>
+              {tags.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!selectedIds.length || !bulkTagId || bulkBusy}
+              onClick={handleBulkAddTag}
+              className="px-3 py-1.5 rounded-xl bg-[var(--sage)] text-white text-xs font-medium disabled:opacity-40"
+            >
+              Aplicar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Results */}
       {loading ? (
         <div className="py-16 text-center text-sm text-[var(--ink-muted)]">
@@ -454,13 +622,28 @@ export function CatalogPage() {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {books.map((book) => (
-                <BookCard key={book.id} book={book} viewMode="grid" />
+                <BookCard
+                  key={book.id}
+                  book={book}
+                  viewMode="grid"
+                  selectionMode={selectionMode}
+                  selected={selectedIds.includes(book.id)}
+                  onToggleSelect={toggleSelect}
+                />
               ))}
             </div>
           ) : (
             <div className="space-y-2.5">
               {books.map((book) => (
-                <BookCard key={book.id} book={book} viewMode="list" />
+                <BookCard
+                  key={book.id}
+                  book={book}
+                  viewMode="list"
+                  selectionMode={selectionMode}
+                  selected={selectedIds.includes(book.id)}
+                  onToggleSelect={toggleSelect}
+                  onQuickReadingChange={handleQuickReading}
+                />
               ))}
             </div>
           )}

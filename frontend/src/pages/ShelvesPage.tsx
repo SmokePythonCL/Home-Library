@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Edit3, Library, Plus, Tag, Trash2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, ChevronRight, Edit3, Library, Plus, Printer, Tag, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { formatLocationLabel } from '../utils/format';
 import type { LocationItem, TagItem } from '../types';
@@ -143,15 +144,25 @@ export function ShelvesPage() {
             ) : (
               <div
                 key={loc.id}
-                className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]"
+                className="flex items-center justify-between p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)]/60 transition-colors"
               >
-                <div>
-                  <div className="font-medium text-sm">{formatLocationLabel(loc)}</div>
-                  <div className="text-xs text-[var(--ink-muted)]">
-                    {loc.copy_count} {loc.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
+                <Link to={`/?location_id=${loc.id}`} className="flex-1 min-w-0 pr-2 group">
+                  <div className="font-medium text-sm group-hover:text-[var(--accent)] flex items-center gap-1 truncate">
+                    <span className="truncate">{formatLocationLabel(loc)}</span>
+                    <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
                   </div>
-                </div>
+                  <div className="text-xs text-[var(--ink-muted)]">
+                    {loc.copy_count} {loc.copy_count === 1 ? 'ejemplar' : 'ejemplares'} · Ver libros
+                  </div>
+                </Link>
                 <div className="flex items-center gap-1">
+                  <Link
+                    to={`/shelves/${loc.id}/print`}
+                    className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                    title="Inventario imprimible"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </Link>
                   <button
                     type="button"
                     onClick={() => {
@@ -217,12 +228,17 @@ export function ShelvesPage() {
               key={tag.id}
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)] text-xs"
             >
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: tag.color }}
-              />
-              <span className="font-medium">{tag.name}</span>
-              <span className="text-[var(--ink-muted)]">({tag.book_count})</span>
+              <Link
+                to={`/?tag_id=${tag.id}`}
+                className="inline-flex items-center gap-2 hover:text-[var(--accent)]"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                />
+                <span className="font-medium">{tag.name}</span>
+                <span className="text-[var(--ink-muted)]">({tag.book_count})</span>
+              </Link>
               <button
                 type="button"
                 onClick={async () => {

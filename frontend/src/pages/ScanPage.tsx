@@ -79,6 +79,10 @@ export function ScanPage() {
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverUrlInputOpen, setCoverUrlInputOpen] = useState(false);
   const [coverUrlInput, setCoverUrlInput] = useState('');
+  const [searchingCovers, setSearchingCovers] = useState(false);
+  const [coverCandidates, setCoverCandidates] = useState<
+    { title?: string; authors: string[]; cover_url: string }[]
+  >([]);
   const [newTagInput, setNewTagInput] = useState('');
   const [savedBook, setSavedBook] = useState<Book | null>(null);
 
@@ -268,8 +272,8 @@ export function ScanPage() {
     }
   };
 
-  const handleFormCoverUrlImport = async () => {
-    const trimmed = coverUrlInput.trim();
+  const handleFormCoverUrlImport = async (urlOverride?: string) => {
+    const trimmed = (urlOverride ?? coverUrlInput).trim();
     if (!trimmed) return;
     setUploadingCover(true);
     setLookupError(null);
@@ -278,11 +282,33 @@ export function ScanPage() {
       setCoverPath(res.cover_path);
       setCoverUrl('');
       setCoverUrlInput('');
+      setCoverCandidates([]);
       setCoverUrlInputOpen(false);
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : 'No se pudo importar la portada desde URL');
     } finally {
       setUploadingCover(false);
+    }
+  };
+
+  const handleAutoSearchCovers = async () => {
+    const query = [title.trim(), authorsText.split(',')[0]?.trim()].filter(Boolean).join(' ');
+    if (query.length < 2) {
+      setLookupError('Escribe al menos el título del libro para buscar portadas');
+      return;
+    }
+    setSearchingCovers(true);
+    setLookupError(null);
+    try {
+      const res = await api.searchCovers(query);
+      setCoverCandidates(res);
+      if (res.length === 0) {
+        setLookupError('No se encontraron portadas automáticas para ese título');
+      }
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'Error buscando portadas');
+    } finally {
+      setSearchingCovers(false);
     }
   };
 
@@ -918,22 +944,67 @@ export function ScanPage() {
           </div>
 
           {coverUrlInputOpen && (
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={coverUrlInput}
-                onChange={(e) => setCoverUrlInput(e.target.value)}
-                placeholder="https://ejemplo.com/portada.jpg"
-                className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs sm:text-sm"
-              />
-              <button
-                type="button"
-                disabled={uploadingCover || !coverUrlInput.trim()}
-                onClick={handleFormCoverUrlImport}
-                className="px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
-              >
-                Importar
-              </button>
+            <div className="p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  Buscar portada por título o pegar URL directa
+                </span>
+                <button
+                  type="button"
+                  disabled={searchingCovers || !title.trim()}
+                  onClick={handleAutoSearchCovers}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--sage)] text-white text-xs font-medium disabled:opacity-50"
+                >
+                  {searchingCovers ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Buscando...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" /> Buscar portada automática
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {coverCandidates.length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {coverCandidates.map((c, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={uploadingCover}
+                      onClick={() => void handleFormCoverUrlImport(c.cover_url)}
+                      className="group relative aspect-[2/3] rounded-lg overflow-hidden border border-[var(--border)] hover:border-[var(--accent)] bg-[var(--surface)]"
+                      title={c.title || 'Elegir portada'}
+                    >
+                      <img
+                        src={c.cover_url}
+                        alt={c.title || 'Portada'}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={coverUrlInput}
+                  onChange={(e) => setCoverUrlInput(e.target.value)}
+                  placeholder="https://ejemplo.com/portada.jpg"
+                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs sm:text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingCover || !coverUrlInput.trim()}
+                  onClick={() => void handleFormCoverUrlImport()}
+                  className="px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
+                >
+                  Importar
+                </button>
+              </div>
             </div>
           )}
 

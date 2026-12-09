@@ -32,7 +32,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--bg)] text-[var(--ink)]">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-[var(--border)] bg-[var(--surface)]">
+      <aside className="print:hidden hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-[var(--border)] bg-[var(--surface)]">
         <div className="px-6 py-6 border-b border-[var(--border)]">
           <Link to="/" className="flex items-center gap-3">
             <img src="/icon.svg" alt="" className="w-9 h-9 rounded-xl shadow-sm" />
@@ -75,7 +75,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Mobile Header */}
-      <header className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur">
+      <header className="print:hidden md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur">
         <Link to="/" className="flex items-center gap-2.5">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" />
           <span className="font-serif-editorial text-lg font-semibold">Librería Digital</span>
@@ -88,12 +88,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 pb-24 md:pb-8">
+      <main className="flex-1 md:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">{children}</div>
       </main>
 
       {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur pb-safe">
+      <nav className="print:hidden md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur pb-safe">
         <div className="grid grid-cols-5 items-end px-1 pt-1.5">
           <Link
             to="/"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Copy, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import type { LoanItem } from '../types';
 
@@ -8,6 +8,7 @@ export function LoansPage() {
   const [loans, setLoans] = useState<LoanItem[]>([]);
   const [activeOnly, setActiveOnly] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -25,6 +26,18 @@ export function LoansPage() {
   const handleReturn = async (id: number) => {
     await api.returnLoan(id);
     await load();
+  };
+
+  const handleCopyReminder = async (loan: LoanItem) => {
+    const duePart = loan.due_date ? `, con fecha acordada para el ${loan.due_date}` : '';
+    const msg = `Hola ${loan.borrower_name}, te recuerdo con cariño el préstamo del libro "${loan.book_title}" (prestado el ${loan.loaned_at}${duePart}). ¡Cuando puedas me avisas!`;
+    try {
+      await navigator.clipboard.writeText(msg);
+      setCopiedId(loan.id);
+      setTimeout(() => setCopiedId((prev) => (prev === loan.id ? null : prev)), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   return (
@@ -79,7 +92,7 @@ export function LoansPage() {
               }`}
             >
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Link
                     to={`/books/${loan.book_id}`}
                     className="font-serif-editorial font-semibold text-base hover:text-[var(--accent)]"
@@ -106,13 +119,31 @@ export function LoansPage() {
                   <CheckCircle2 className="w-4 h-4" /> Devuelto el {loan.returned_at}
                 </span>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => handleReturn(loan.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--sage)] text-white text-xs font-medium shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Marcar devuelto
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyReminder(loan)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
+                    title="Copiar recordatorio para WhatsApp o correo"
+                  >
+                    {copiedId === loan.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--sage)]" /> ¡Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[var(--accent)]" /> Recordatorio
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleReturn(loan.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--sage)] text-white text-xs font-medium"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Marcar devuelto
+                  </button>
+                </div>
               )}
             </div>
           ))}

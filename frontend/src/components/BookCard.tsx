@@ -1,21 +1,59 @@
+import React from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Star } from 'lucide-react';
+import { BookOpen, Check, Star } from 'lucide-react';
 import type { Book } from '../types';
 
 interface BookCardProps {
   book: Book;
   viewMode: 'grid' | 'list';
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: number) => void;
+  onQuickReadingChange?: (
+    bookId: number,
+    status: 'want_to_read' | 'reading' | 'read' | 'abandoned'
+  ) => void;
 }
 
-export function BookCard({ book, viewMode }: BookCardProps) {
+export function BookCard({
+  book,
+  viewMode,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
+  onQuickReadingChange,
+}: BookCardProps) {
   const loanedCount = book.copy_count - book.available_count;
+
+  const handleCardClick = (e: React.MouseEvent) => {
+    if (selectionMode && onToggleSelect) {
+      e.preventDefault();
+      onToggleSelect(book.id);
+    }
+  };
 
   if (viewMode === 'list') {
     return (
       <Link
         to={`/books/${book.id}`}
-        className="flex items-center gap-4 p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)]/60 transition-colors"
+        onClick={handleCardClick}
+        className={`flex items-center gap-3.5 p-3 rounded-2xl border transition-colors ${
+          selected
+            ? 'bg-[var(--accent)]/10 border-[var(--accent)]'
+            : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]/60'
+        }`}
       >
+        {selectionMode && (
+          <span
+            className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+              selected
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                : 'border-[var(--border)] bg-[var(--surface-elevated)]'
+            }`}
+          >
+            {selected && <Check className="w-3.5 h-3.5" />}
+          </span>
+        )}
         <div className="w-12 h-17 rounded-lg overflow-hidden shrink-0 bg-[var(--surface-elevated)] border border-[var(--border)] flex items-center justify-center">
           {book.cover_path ? (
             <img
@@ -49,12 +87,44 @@ export function BookCard({ book, viewMode }: BookCardProps) {
             )}
           </div>
         </div>
-        {book.reading?.rating && (
-          <div className="flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-            <Star className="w-3.5 h-3.5 fill-current" />
-            {book.reading.rating}
-          </div>
-        )}
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          {book.reading?.rating && (
+            <div className="flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+              <Star className="w-3.5 h-3.5 fill-current" />
+              {book.reading.rating}
+            </div>
+          )}
+          {!selectionMode && onQuickReadingChange && (
+            <select
+              value={book.reading?.status || ''}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onChange={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const val = e.target.value as
+                  | ''
+                  | 'want_to_read'
+                  | 'reading'
+                  | 'read'
+                  | 'abandoned';
+                if (val) onQuickReadingChange(book.id, val);
+              }}
+              className="px-2 py-1 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-[11px]"
+              title="Cambiar estado de lectura"
+            >
+              <option value="" disabled>
+                Lectura...
+              </option>
+              <option value="want_to_read">Quiero leer</option>
+              <option value="reading">Leyendo</option>
+              <option value="read">Leído</option>
+              <option value="abandoned">Abandonado</option>
+            </select>
+          )}
+        </div>
       </Link>
     );
   }
@@ -62,7 +132,12 @@ export function BookCard({ book, viewMode }: BookCardProps) {
   return (
     <Link
       to={`/books/${book.id}`}
-      className="group flex flex-col rounded-2xl bg-[var(--surface)] border border-[var(--border)] overflow-hidden hover:border-[var(--accent)]/60 transition-all"
+      onClick={handleCardClick}
+      className={`group flex flex-col rounded-2xl border overflow-hidden transition-all ${
+        selected
+          ? 'bg-[var(--accent)]/10 border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+          : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]/60'
+      }`}
     >
       <div className="relative aspect-[2/3] w-full bg-[var(--surface-elevated)] overflow-hidden">
         {book.cover_path ? (
@@ -88,12 +163,24 @@ export function BookCard({ book, viewMode }: BookCardProps) {
           </div>
         )}
 
+        {selectionMode && (
+          <span
+            className={`absolute top-2 left-2 w-6 h-6 rounded-lg border flex items-center justify-center shadow ${
+              selected
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                : 'bg-black/45 border-white/80 text-transparent'
+            }`}
+          >
+            <Check className="w-4 h-4" />
+          </span>
+        )}
+
         {loanedCount > 0 && (
           <span className="absolute top-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent)] text-white shadow">
             Prestado
           </span>
         )}
-        {book.reading?.status === 'read' && (
+        {!selectionMode && book.reading?.status === 'read' && (
           <span className="absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--sage)] text-white shadow">
             Leído
           </span>

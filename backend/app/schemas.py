@@ -178,6 +178,7 @@ class BookCreate(BaseModel):
     cover_path: str | None = None
     source: Literal["isbn", "ocr", "vlm", "excel", "manual"] = "manual"
     tag_ids: list[int] = Field(default_factory=list)
+    auto_tags: bool = True
     # Initial copy options
     location_id: int | None = None
     condition: Literal["nuevo", "bueno", "usado", "danado"] = "bueno"

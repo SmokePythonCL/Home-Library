@@ -68,6 +68,7 @@ export function ScanPage() {
   const [pageCount, setPageCount] = useState('');
   const [language, setLanguage] = useState('es');
   const [description, setDescription] = useState('');
+  const [categories, setCategories] = useState<string[]>([]);
   const [coverUrl, setCoverUrl] = useState('');
   const [coverPath, setCoverPath] = useState('');
   const [source, setSource] = useState<'isbn' | 'ocr' | 'vlm' | 'manual'>('manual');
@@ -104,6 +105,7 @@ export function ScanPage() {
     setPageCount(c.page_count ? String(c.page_count) : '');
     setLanguage(c.language || 'es');
     setDescription(c.description || '');
+    setCategories(c.categories || []);
     if (keepUploadedCover && uploadedCoverPath) {
       setCoverPath(uploadedCoverPath);
       setCoverUrl('');
@@ -155,6 +157,7 @@ export function ScanPage() {
           source: 'isbn',
           location_id: defaultLocationId ? Number(defaultLocationId) : null,
           tag_ids: selectedTagIds,
+          auto_tags: true,
         });
         setBurstQueue((prev) =>
           prev.map((item) =>
@@ -215,6 +218,7 @@ export function ScanPage() {
         setIsbn13(res.isbn13 || code);
         setTitle('');
         setAuthorsText('');
+        setCategories([]);
         setFormOpen(true);
         setSource('isbn');
       }
@@ -312,13 +316,16 @@ export function ScanPage() {
         page_count: pageCount ? Number(pageCount) : null,
         language: language.trim() || null,
         description: description.trim() || null,
+        categories,
         cover_url: coverPath ? null : coverUrl.trim() || null,
         cover_path: coverPath || null,
         source,
         location_id: defaultLocationId ? Number(defaultLocationId) : null,
         tag_ids: selectedTagIds,
+        auto_tags: true,
       });
       setSavedBook(created);
+      api.listTags().then(setTags).catch(() => {});
       setFormOpen(false);
       setNotFoundIsbn(null);
     } catch (err) {
@@ -946,6 +953,34 @@ export function ScanPage() {
                 className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
               />
             </div>
+
+            {categories.length > 0 && (
+              <div className="sm:col-span-2 space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Etiquetas sugeridas desde ISBN (se crearán automáticamente)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {categories.map((cat, idx) => (
+                    <span
+                      key={`${cat}-${idx}`}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)]"
+                    >
+                      {cat}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCategories((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="text-[var(--ink-muted)] hover:text-red-500"
+                        title="Quitar etiqueta"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

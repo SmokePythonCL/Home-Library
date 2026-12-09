@@ -105,6 +105,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
   const [error, setError] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [scanHint, setScanHint] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
@@ -162,14 +163,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
         .catch(() => {});
     }
 
+    setTorchSupported(Boolean(caps.torch));
+
     const z = caps.zoom as { min?: number; max?: number } | undefined;
     if (z && typeof z.min === 'number' && typeof z.max === 'number' && z.max > z.min) {
       setZoomRange({ min: z.min, max: z.max });
-      const initialZoom = Math.min(Math.max(1.5, z.min), z.max);
-      setZoomLevel(initialZoom);
-      await track
-        .applyConstraints({ advanced: [{ zoom: initialZoom } as MediaTrackConstraintSet] })
-        .catch(() => {});
+      setZoomLevel(Math.max(1, z.min));
     } else {
       setZoomRange(null);
     }
@@ -187,6 +186,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     setError(null);
     setScanHint(null);
     setTorchOn(false);
+    setTorchSupported(false);
     setZoomRange(null);
     setMode('starting');
     setEngineLabel('Iniciando cámara...');
@@ -357,26 +357,60 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     const next = !torchOn;
     const track = trackRef.current;
 
+    if (!track && mode !== 'fallback') {
+      setScanHint('La cámara aún se está iniciando');
+      return;
+    }
+
     try {
       if (mode === 'fallback' && html5Ref.current?.applyVideoConstraints) {
         await html5Ref.current.applyVideoConstraints({
           advanced: [{ torch: next } as MediaTrackConstraintSet],
         });
-        setTorchOn(next);
-        setScanHint(null);
-        return;
       }
+
       if (track) {
-        await track.applyConstraints({
-          advanced: [{ torch: next } as MediaTrackConstraintSet],
-        });
-        setTorchOn(next);
-        setScanHint(null);
-        return;
+        const caps = (track.getCapabilities ? track.getCapabilities() : {}) as Record<
+          string,
+          unknown
+        >;
+        if ('torch' in caps && caps.torch === false) {
+          setScanHint('Este lente no tiene flash; toca "Lente" para cambiar');
+          return;
+        }
+
+        // Try standard advanced constraint first, then top-level torch
+        await track
+          .applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] })
+          .catch(() => {});
+        let currentTorch = Boolean(
+          ((track.getSettings ? track.getSettings() : {}) as Record<string, unknown>).torch
+        );
+
+        if (currentTorch !== next) {
+          await track
+            .applyConstraints({
+              torch: next,
+              advanced: [{ torch: next } as MediaTrackConstraintSet],
+            } as MediaTrackConstraints)
+            .catch(() => {});
+          currentTorch = Boolean(
+            ((track.getSettings ? track.getSettings() : {}) as Record<string, unknown>).torch
+          );
+        }
+
+        if (currentTorch !== next) {
+          setTorchOn(false);
+          setScanHint('Este lente no permite encender el flash; cambia de "Lente"');
+          return;
+        }
       }
-      setScanHint('La cámara aún se está iniciando');
+
+      setTorchOn(next);
+      setScanHint(null);
     } catch {
-      setScanHint('Este lente no permite activar el flash; prueba cambiar de lente');
+      setTorchOn(false);
+      setScanHint('No se pudo controlar el flash en este lente; prueba otro "Lente"');
     }
   };
 
@@ -548,7 +582,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
                   title="Cambiar lente de cámara"
                 >
                   <SwitchCamera className="w-3.5 h-3.5" />
-                  Lente
+                  Lente{' '}
+                  {Math.max(
+                    1,
+                    cameras.findIndex((c) => c.deviceId === selectedDeviceId) + 1
+                  )}
+                  /{cameras.length}
                 </button>
               )}
               {zoomRange && (
@@ -562,26 +601,28 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
                   {zoomLevel.toFixed(1)}x
                 </button>
               )}
-              <button
-                type="button"
-                onClick={toggleTorch}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
-                  torchOn
-                    ? 'bg-amber-400 text-black'
-                    : 'bg-black/65 text-white hover:bg-black/85'
-                }`}
-                title="Activar o desactivar flash"
-              >
-                {torchOn ? (
-                  <>
-                    <FlashlightOff className="w-3.5 h-3.5" /> Apagar
-                  </>
-                ) : (
-                  <>
-                    <Flashlight className="w-3.5 h-3.5" /> Flash
-                  </>
-                )}
-              </button>
+              {torchSupported && (
+                <button
+                  type="button"
+                  onClick={toggleTorch}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
+                    torchOn
+                      ? 'bg-amber-400 text-black'
+                      : 'bg-black/65 text-white hover:bg-black/85'
+                  }`}
+                  title="Activar o desactivar flash"
+                >
+                  {torchOn ? (
+                    <>
+                      <FlashlightOff className="w-3.5 h-3.5" /> Apagar
+                    </>
+                  ) : (
+                    <>
+                      <Flashlight className="w-3.5 h-3.5" /> Flash
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 

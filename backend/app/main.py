@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, books, import_export, loans, locations, reading, stats, tags
+from app.routers import auth, books, import_export, loans, locations, reading, search, stats, tags
 from app.services.backup import weekly_backup_loop
 
 
@@ -38,6 +38,7 @@ app.include_router(reading.router)
 app.include_router(loans.router)
 app.include_router(import_export.router)
 app.include_router(stats.router)
+app.include_router(search.router)
 
 # Serve cached local book covers
 settings.ensure_dirs()

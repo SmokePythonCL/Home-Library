@@ -1,7 +1,5 @@
-import re
-
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,16 +25,10 @@ from app.services.metadata import (
     save_cover_bytes,
     search_metadata_by_text,
 )
+from app.services.search import book_match_clause, book_relevance, contains_all
 from app.services.vision import extract_book_from_photo
 
 router = APIRouter(prefix="/api/books", tags=["books"])
-
-
-def _build_fts_query(raw: str) -> str | None:
-    tokens = re.findall(r"[\w]+", raw.strip(), flags=re.UNICODE)
-    if not tokens:
-        return None
-    return " ".join(f'"{t}"*' for t in tokens)
 
 
 @router.get("", response_model=dict)
@@ -62,17 +54,9 @@ async def list_books(
         selectinload(Book.reading_logs),
     )
 
-    if q and q.strip():
-        fts_expr = _build_fts_query(q)
-        if fts_expr:
-            fts_rows = await db.execute(
-                text("SELECT rowid FROM books_fts WHERE books_fts MATCH :q ORDER BY rank"),
-                {"q": fts_expr},
-            )
-            matched_ids = [row[0] for row in fts_rows.fetchall()]
-            if not matched_ids:
-                return {"items": [], "total": 0}
-            stmt = stmt.where(Book.id.in_(matched_ids))
+    match_clause = book_match_clause(q) if q and q.strip() else None
+    if match_clause is not None:
+        stmt = stmt.where(match_clause)
 
     if location_id is not None:
         stmt = stmt.where(Book.copies.any(Copy.location_id == location_id))
@@ -98,8 +82,9 @@ async def list_books(
     if language:
         stmt = stmt.where(Book.language == language.strip().lower())
 
-    if author:
-        stmt = stmt.where(Book.authors_json.ilike(f"%{author.strip()}%"))
+    author_clause = contains_all(Book.authors_json, author) if author else None
+    if author_clause is not None:
+        stmt = stmt.where(author_clause)
 
     # Total count with same filters
     count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -111,6 +96,8 @@ async def list_books(
         stmt = stmt.order_by(Book.authors_json.asc(), Book.title.asc())
     elif sort == "year_desc":
         stmt = stmt.order_by(Book.published_year.desc().nulls_last(), Book.title.asc())
+    elif match_clause is not None:
+        stmt = stmt.order_by(book_relevance(q or ""), Book.title.asc())
     else:
         stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc())
 

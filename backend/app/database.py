@@ -42,6 +42,9 @@ def get_engine() -> AsyncEngine:
             cursor.execute("PRAGMA foreign_keys=ON;")
             cursor.execute("PRAGMA synchronous=NORMAL;")
             cursor.close()
+            from app.services.search import normalize
+
+            dbapi_connection.create_function("hl_norm", 1, normalize, deterministic=True)
 
     return _engine
 

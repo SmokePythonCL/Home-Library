@@ -169,3 +169,26 @@ export interface VisionStatus {
   vlm_model?: string | null;
   rapidocr_available: boolean;
 }
+
+export interface GlobalSearchResponse {
+  books_total?: number;
+  books: {
+    id: number;
+    title: string;
+    subtitle: string | null;
+    authors: string[];
+    published_year: number | null;
+    cover_path: string | null;
+    locations: string[];
+  }[];
+  authors: { name: string; book_count: number }[];
+  locations: { id: number; name: string; room: string | null; book_count: number }[];
+  tags: { id: number; name: string; color: string; book_count: number }[];
+  loans: {
+    id: number;
+    borrower_name: string;
+    due_date: string | null;
+    book_id: number;
+    book_title: string;
+  }[];
+}

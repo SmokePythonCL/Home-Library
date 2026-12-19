@@ -2,6 +2,7 @@ import type {
   BackupStatus,
   Book,
   CopyItem,
+  GlobalSearchResponse,
   IsbnLookupResponse,
   LoanItem,
   LocationItem,
@@ -90,6 +91,8 @@ export const api = {
     const qs = sp.toString();
     return request<{ items: Book[]; total: number }>(`/api/books${qs ? `?${qs}` : ''}`);
   },
+  globalSearch: (q: string, signal?: AbortSignal) =>
+    request<GlobalSearchResponse>(`/api/search?q=${encodeURIComponent(q)}&limit=6`, { signal }),
   getBook: (id: number) => request<Book>(`/api/books/${id}`),
   createBook: (body: Record<string, unknown>) =>
     request<Book>('/api/books', { method: 'POST', body: JSON.stringify(body) }),

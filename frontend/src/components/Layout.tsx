@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen,
@@ -7,15 +7,40 @@ import {
   Library,
   Menu,
   ScanBarcode,
+  Search,
   Settings,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { GlobalSearch } from './GlobalSearch';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      } else if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [pathname]);
 
   const navItems = [
     { to: '/', label: 'Catálogo', icon: BookOpen },
@@ -43,6 +68,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <p className="text-xs text-[var(--ink-muted)]">Biblioteca del hogar</p>
             </div>
           </Link>
+        </div>
+
+        <div className="px-3 pt-4">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--ink-muted)] hover:border-[var(--accent)]"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="flex-1 text-left">Buscar…</span>
+            <kbd className="text-[10px] px-1.5 py-0.5 rounded border border-[var(--border)] font-sans">
+              Ctrl K
+            </kbd>
+          </button>
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1">
@@ -80,12 +119,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" />
           <span className="font-serif-editorial text-lg font-semibold">Librería Digital</span>
         </Link>
-        {user && (
-          <span className="text-xs px-2.5 py-1 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] border border-[var(--border)]">
-            {user.display_name}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {user && (
+            <span className="text-xs px-2.5 py-1 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] border border-[var(--border)]">
+              {user.display_name}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="p-2 -mr-1 rounded-xl hover:bg-[var(--surface)]"
+            aria-label="Buscar en la biblioteca"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+        </div>
       </header>
+
+      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {/* Main Content */}
       <main className="flex-1 md:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">

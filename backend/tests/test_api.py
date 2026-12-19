@@ -397,3 +397,66 @@ def test_chilean_isbn_fallbacks_buscalibre_and_bnc(client):
         assert res2.providers == ["biblioteca_nacional_cl"]
         assert mock_bc2.await_count == 1
         assert mock_bnc2.await_count == 1
+
+
+def test_partial_search_and_global_search(client):
+    _setup_admin(client)
+    loc = client.post("/api/locations", json={"name": "Dormitorio - Velador", "room": "Dormitorio"}).json()
+    tag = client.post("/api/tags", json={"name": "Realismo mágico"}).json()
+
+    cien = client.post(
+        "/api/books",
+        json={
+            "isbn13": "9788437604947",
+            "title": "Cien años de soledad",
+            "authors": ["Gabriel García Márquez"],
+            "description": "La saga de los Buendía en Macondo.",
+            "location_id": loc["id"],
+            "tag_ids": [tag["id"]],
+            "source": "manual",
+        },
+    ).json()
+    escritura = client.post(
+        "/api/books",
+        json={"title": "Mientras escribo: memorias de la escritura", "authors": ["Stephen King"], "source": "manual"},
+    ).json()
+    client.post(
+        "/api/loans",
+        json={"copy_id": escritura["copies"][0]["id"], "borrower_name": "Martín Pérez"},
+    )
+
+    def ids(params):
+        res = client.get("/api/books", params=params)
+        assert res.status_code == 200
+        return [b["id"] for b in res.json()["items"]]
+
+    assert ids({"q": "critura"}) == [escritura["id"]]
+    assert ids({"q": "garcia marq"}) == [cien["id"]]
+    assert ids({"q": "SOLEDAD cien"}) == [cien["id"]]
+    assert ids({"q": "978-84-376"}) == [cien["id"]]
+    assert ids({"q": "7604947"}) == [cien["id"]]
+    assert ids({"q": "realismo"}) == [cien["id"]]
+    assert ids({"q": "macondo"}) == [cien["id"]]
+    assert ids({"q": "100%_"}) == []
+    assert ids({"author": "marquez"}) == [cien["id"]]
+
+    res = client.get("/api/search", params={"q": "de", "limit": 5})
+    assert res.status_code == 200
+    data = res.json()
+    assert {b["id"] for b in data["books"]} == {cien["id"], escritura["id"]}
+    assert data["books_total"] == 2
+
+    data = client.get("/api/search", params={"q": "marquez"}).json()
+    assert data["authors"] == [{"name": "Gabriel García Márquez", "book_count": 1}]
+    assert data["books"][0]["locations"] == ["Dormitorio - Velador"]
+
+    data = client.get("/api/search", params={"q": "velador"}).json()
+    assert data["locations"][0]["book_count"] == 1
+
+    data = client.get("/api/search", params={"q": "magico"}).json()
+    assert data["tags"][0]["name"] == "Realismo mágico"
+
+    data = client.get("/api/search", params={"q": "perez"}).json()
+    assert data["loans"][0]["book_id"] == escritura["id"]
+
+    assert client.get("/api/search", params={"q": "m"}).json()["books"] == []

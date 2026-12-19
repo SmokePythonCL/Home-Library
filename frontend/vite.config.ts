@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const apiTarget = process.env.API_PROXY_TARGET || 'http://localhost:8000';
+
 export default defineConfig({
   plugins: [
     react(),
@@ -23,8 +25,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8000',
-      '/covers': 'http://localhost:8000',
+      '/api': apiTarget,
+      '/covers': apiTarget,
     },
   },
 });

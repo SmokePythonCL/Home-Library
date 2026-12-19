@@ -18,7 +18,8 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Asistente de 3 pasos para `.xlsx` y `.csv` con vista previa, mapeo automático de columnas (ES/EN), deduplicación, creación automática de estanterías/etiquetas y enriquecimiento opcional por ISBN.
   - Exportación completa del catálogo a `.xlsx`, `.csv` o `.json`.
 - **Catálogo, Estanterías, Lectura y Préstamos**:
-  - Búsqueda instantánea en **SQLite + FTS5** sin tildes (`unicode61 remove_diacritics 2`) y filtros combinados.
+  - Búsqueda parcial sin tildes (fragmentos dentro de palabras: «critura» encuentra «Escritura») por título, autor, editorial, ISBN (con o sin guiones) y etiquetas; la sinopsis se sigue buscando con **FTS5**.
+  - **Búsqueda global** (`Ctrl/Cmd+K`, `/` o la lupa del header) con resultados agrupados: libros, autores, estanterías, etiquetas y préstamos activos.
   - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
   - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.

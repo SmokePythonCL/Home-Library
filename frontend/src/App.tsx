@@ -7,6 +7,7 @@ import { CatalogPage } from './pages/CatalogPage';
 import { ImportExportPage } from './pages/ImportExportPage';
 import { LoansPage } from './pages/LoansPage';
 import { LoginPage } from './pages/LoginPage';
+import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
 import { ScanPage } from './pages/ScanPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
@@ -32,6 +33,15 @@ function AppRoutes() {
     return <LoginPage />;
   }
 
+  return (
+    <Routes>
+      <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />
+      <Route path="*" element={<MainLayoutRoutes />} />
+    </Routes>
+  );
+}
+
+function MainLayoutRoutes() {
   return (
     <Layout>
       <Routes>

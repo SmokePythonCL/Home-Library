@@ -172,6 +172,15 @@ export interface VisionStatus {
   rapidocr_available: boolean;
 }
 
+export interface McpConnection {
+  id: number;
+  client_name: string;
+  user_name: string;
+  is_mine: boolean;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
 export interface GlobalSearchResponse {
   books_total?: number;
   books: {

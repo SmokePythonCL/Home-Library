@@ -3,6 +3,7 @@ import type {
   Book,
   CopyItem,
   GlobalSearchResponse,
+  McpConnection,
   IsbnLookupResponse,
   LoanItem,
   LocationItem,
@@ -94,6 +95,18 @@ export const api = {
   globalSearch: (q: string, signal?: AbortSignal) =>
     request<GlobalSearchResponse>(`/api/search?q=${encodeURIComponent(q)}&limit=6`, { signal }),
   getBook: (id: number) => request<Book>(`/api/books/${id}`),
+  validateOAuthRequest: (params: Record<string, string>) =>
+    request<{ client_name: string; redirect_host: string; scope: string }>(
+      `/api/oauth/authorize/validate?${new URLSearchParams(params).toString()}`
+    ),
+  authorizeOAuth: (body: Record<string, string | null>) =>
+    request<{ redirect_to: string }>('/api/oauth/authorize', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listMcpConnections: () => request<McpConnection[]>('/api/oauth/connections'),
+  revokeMcpConnection: (id: number) =>
+    request<void>(`/api/oauth/connections/${id}`, { method: 'DELETE' }),
   createBook: (body: Record<string, unknown>) =>
     request<Book>('/api/books', { method: 'POST', body: JSON.stringify(body) }),
   updateBook: (id: number, body: Record<string, unknown>) =>

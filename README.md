@@ -24,6 +24,8 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
   - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.
+- **Servidor MCP con OAuth 2.1** (`/api/mcp`):
+  - Conecta Claude, Gemini o Antigravity a la biblioteca para buscar, agregar y editar libros, préstamos y lectura (sin borrados). Registro dinámico de clientes, PKCE S256 y revocación desde Ajustes. Ver [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
 - **Multiusuario familiar**:
   - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
 
@@ -89,6 +91,7 @@ mkdir -p ~/home-library && cd ~/home-library
 | `SECRET_KEY` | Clave secreta para firmar tokens JWT | *(obligatorio cambiar en prod)* |
 | `APP_NAME` | Título de la aplicación | `Librería Digital` |
 | `DATA_DIR` | Ruta de datos dentro del contenedor | `/data` |
+| `PUBLIC_URL` | URL pública HTTPS; issuer OAuth y resource del MCP | *(vacío = se infiere de los headers)* |
 | `PORT` | Puerto expuesto en `docker-compose.yml` | `8080` |
 | `GOOGLE_BOOKS_API_KEY` | API key opcional para mayor cuota en Google Books | *(vacío)* |
 | `LOCAL_VLM_BASE_URL` | URL base de VLM local OpenAI-compatible (ej. `http://host.docker.internal:11434`) | *(vacío = usa RapidOCR)* |
@@ -141,8 +144,9 @@ npm run build
 ```text
 ├── backend/
 │   ├── app/
-│   │   ├── routers/         # Endpoints REST (auth, books, locations, tags, reading, loans, import_export, stats)
-│   │   ├── services/        # Metadatos ISBN, visión (RapidOCR/VLM), Excel/CSV
+│   │   ├── routers/         # Endpoints REST (auth, books, locations, tags, reading, loans, import_export, stats, search, oauth, mcp)
+│   │   ├── mcp/             # Herramientas MCP (delegan en los handlers REST)
+│   │   ├── services/        # Metadatos ISBN, visión (Gemini/VLM/RapidOCR), búsqueda, OAuth, Excel/CSV
 │   │   ├── auth.py          # JWT, bcrypt y dependencias de rol
 │   │   ├── config.py        # Configuración con pydantic-settings
 │   │   ├── database.py      # SQLite WAL + FTS5 + triggers

@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage() {
   const { setUser } = useAuth();
+  const { pathname } = useLocation();
+  const authorizing = pathname === '/oauth/authorize';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +33,11 @@ export function LoginPage() {
           <img src="/icon.svg" alt="" className="w-11 h-11 rounded-2xl" />
           <div>
             <h1 className="font-serif-editorial text-2xl font-semibold">Librería Digital</h1>
-            <p className="text-xs text-[var(--ink-muted)]">Inicia sesión para entrar al catálogo</p>
+            <p className="text-xs text-[var(--ink-muted)]">
+              {authorizing
+                ? 'Inicia sesión para autorizar la conexión de un asistente'
+                : 'Inicia sesión para entrar al catálogo'}
+            </p>
           </div>
         </div>
 

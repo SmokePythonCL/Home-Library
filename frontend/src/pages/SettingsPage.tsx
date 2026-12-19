@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api';
+import { McpConnectionsSection } from '../components/McpConnectionsSection';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { BackupStatus, User, VisionStatus } from '../types';
@@ -206,6 +207,8 @@ export function SettingsPage() {
           </div>
         </section>
       )}
+
+      <McpConnectionsSection />
 
       {/* Admin: Weekly Backup */}
       {user?.role === 'admin' && backup && (

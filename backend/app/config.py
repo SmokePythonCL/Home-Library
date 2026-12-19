@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     gemini_timeout_seconds: float = 25.0
 
+    # Public HTTPS origin (e.g. https://biblioteca.example.com) used as OAuth issuer and MCP resource
+    public_url: str = ""
+
     # Auth / session
     jwt_algorithm: str = "HS256"
     jwt_expire_hours: int = 24 * 30  # 30 days for home PWA convenience

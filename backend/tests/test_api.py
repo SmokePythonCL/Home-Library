@@ -571,3 +571,12 @@ def test_isbn_lookup_979_does_not_match_books_without_isbn10(client):
     assert res.status_code == 200
     assert res.json()["exists_locally"] is False
     assert res.json()["found_external"] is False
+
+
+def test_update_book_returns_fresh_tags(client):
+    _setup_admin(client)
+    t1 = client.post("/api/tags", json={"name": "Uno"}).json()
+    t2 = client.post("/api/tags", json={"name": "Dos"}).json()
+    book = client.post("/api/books", json={"title": "X", "tag_ids": [t1["id"]], "source": "manual"}).json()
+    res = client.patch(f"/api/books/{book['id']}", json={"tag_ids": [t2["id"]]})
+    assert [t["name"] for t in res.json()["tags"]] == ["Dos"]

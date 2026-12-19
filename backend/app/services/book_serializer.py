@@ -70,5 +70,7 @@ async def load_book_full(db: AsyncSession, book_id: int) -> Book | None:
             selectinload(Book.book_tags).selectinload(BookTag.tag),
             selectinload(Book.reading_logs),
         )
+        # Refresh relationships already cached in the session (e.g. right after tag/copy edits).
+        .execution_options(populate_existing=True)
     )
     return (await db.execute(stmt)).scalar_one_or_none()

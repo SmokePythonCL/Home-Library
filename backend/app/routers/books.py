@@ -552,7 +552,8 @@ async def update_copy(
         copy.notes = payload.notes
 
     await db.commit()
-    copy = (await db.execute(stmt)).scalar_one()
+    # populate_existing reloads relationships cached on the identity map (e.g. the old location).
+    copy = (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one()
     active_loan = next((l for l in copy.loans if l.returned_at is None), None)
     return CopyOut(
         id=copy.id,

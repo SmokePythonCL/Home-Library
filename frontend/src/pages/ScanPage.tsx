@@ -17,18 +17,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
+import { ENGINE_LABELS, type VisionEngine } from '../visionEngines';
 import { formatLocationLabel } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
 import type { Book, LocationItem, MetadataCandidate, TagItem } from '../types';
 
 type Tab = 'isbn' | 'photo' | 'manual';
 type BookSource = 'isbn' | 'ocr' | 'vlm' | 'gemini' | 'manual';
-
-const ENGINE_LABELS: Record<string, string> = {
-  gemini: 'Gemini',
-  vlm: 'VLM local',
-  rapidocr: 'RapidOCR (sin conexión)',
-};
 
 interface BurstEntry {
   isbn: string;
@@ -58,7 +53,7 @@ export function ScanPage() {
 
   // Photo OCR state
   const [extracting, setExtracting] = useState(false);
-  const [ocrEngine, setOcrEngine] = useState<string | null>(null);
+  const [ocrEngine, setOcrEngine] = useState<VisionEngine | null>(null);
   const [ocrSuggestions, setOcrSuggestions] = useState<MetadataCandidate[]>([]);
   const [uploadedCoverPath, setUploadedCoverPath] = useState<string | null>(null);
   const [photoIsbnHint, setPhotoIsbnHint] = useState<string | null>(null);
@@ -277,8 +272,7 @@ export function ScanPage() {
       setOcrEngine(res.engine);
       setUploadedCoverPath(res.uploaded_cover_path || null);
       setOcrSuggestions(res.suggestions);
-      const src: BookSource =
-        res.engine === 'gemini' ? 'gemini' : res.engine === 'vlm' ? 'vlm' : 'ocr';
+      const src: BookSource = res.engine === 'rapidocr' ? 'ocr' : res.engine;
       applyCandidate(res.extracted, src, true);
       if (res.uploaded_cover_path) {
         setCoverPath(res.uploaded_cover_path);
@@ -727,7 +721,7 @@ export function ScanPage() {
             {ocrEngine && (
               <div className="text-xs text-[var(--ink-muted)]">
                 Leído con:{' '}
-                <span className="font-medium">{ENGINE_LABELS[ocrEngine] ?? ocrEngine}</span>
+                <span className="font-medium">{ENGINE_LABELS[ocrEngine]}</span>
               </div>
             )}
             {uploadedCoverPath && (

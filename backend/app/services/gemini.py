@@ -12,6 +12,7 @@ from PIL import Image
 from app.config import settings
 from app.schemas import MetadataCandidate
 from app.services.metadata import normalize_isbn
+from app.text import smart_title_case
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +58,16 @@ def _jpeg_b64(img: Image.Image) -> str:
 def _output_text(payload: dict[str, Any]) -> str | None:
     if isinstance(payload.get("output_text"), str):
         return payload["output_text"]
-    for step in reversed(payload.get("steps") or []):
-        if step.get("type") != "model_output":
+    steps = payload.get("steps")
+    for step in reversed(steps if isinstance(steps, list) else []):
+        if not isinstance(step, dict) or step.get("type") != "model_output":
             continue
-        texts = [c.get("text", "") for c in step.get("content") or [] if c.get("type") == "text"]
+        content = step.get("content")
+        texts = [
+            str(c.get("text", ""))
+            for c in (content if isinstance(content, list) else [])
+            if isinstance(c, dict) and c.get("type") == "text"
+        ]
         if texts:
             return "".join(texts)
     return None
@@ -75,9 +82,7 @@ def _clean_str(value: Any) -> str | None:
 
 def _fix_shouting(text: str | None) -> str | None:
     if text and text.isupper():
-        from app.services.vision import _smart_title_case
-
-        return _smart_title_case(text)
+        return smart_title_case(text)
     return text
 
 
@@ -121,12 +126,13 @@ async def run_gemini(
     images: list[Image.Image], isbn_hint: str | None = None
 ) -> tuple[MetadataCandidate, str] | None:
     """Return extracted metadata and the raw model JSON, or None if unavailable/failed."""
-    if not is_gemini_configured() or not images:
+    if not images:
         return None
 
     prompt = _PROMPT
-    if isbn_hint:
-        prompt += f" El ISBN escaneado del código de barras es {isbn_hint}; úsalo como pista."
+    hint13, hint10 = normalize_isbn(isbn_hint)
+    if hint13 or hint10:
+        prompt += f" El ISBN escaneado del código de barras es {hint13 or hint10}; úsalo como pista."
 
     content: list[dict[str, str]] = [{"type": "text", "text": prompt}]
     for img in images[:2]:
@@ -151,7 +157,8 @@ async def run_gemini(
             # Body may echo request details; log status and a short excerpt only, never the key.
             logger.warning("Gemini respondió %s: %s", resp.status_code, resp.text[:300])
             return None
-        text = _output_text(resp.json())
+        payload = resp.json()
+        text = _output_text(payload) if isinstance(payload, dict) else None
         if not text:
             logger.warning("Gemini no devolvió texto")
             return None

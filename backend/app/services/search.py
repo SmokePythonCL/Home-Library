@@ -7,22 +7,14 @@ fragments inside words ("critura" -> "Escritura").
 """
 
 import re
-import unicodedata
 
 from sqlalchemy import ColumnElement, and_, case, exists, func, literal, or_, select, text
 from sqlalchemy.sql.elements import ClauseElement
 
 from app.models import Book, BookTag, Tag
+from app.text import normalize
 
 MIN_QUERY_LENGTH = 2
-
-
-def normalize(value: str | None) -> str:
-    if not value:
-        return ""
-    decomposed = unicodedata.normalize("NFKD", str(value))
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return stripped.casefold()
 
 
 def query_tokens(raw: str | None) -> list[str]:

@@ -8,20 +8,14 @@ from sqlalchemy.orm import selectinload
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, BookTag, Copy, Loan, Location, Tag, User
-from app.services.search import (
-    MIN_QUERY_LENGTH,
-    book_match_clause,
-    book_relevance,
-    contains_all,
-    normalize,
-    query_tokens,
-)
+from app.services.search import MIN_QUERY_LENGTH, book_match_clause, book_relevance, contains_all, query_tokens
+from app.text import normalize, parse_json_list
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
 
 def _empty() -> dict:
-    return {"books": [], "authors": [], "locations": [], "tags": [], "loans": []}
+    return {"books_total": 0, "books": [], "authors": [], "locations": [], "tags": [], "loans": []}
 
 
 @router.get("")
@@ -54,8 +48,7 @@ async def global_search(
     author_counts: Counter[str] = Counter()
     display_name: dict[str, str] = {}
     for authors_json in author_rows:
-        probe = Book(authors_json=authors_json)
-        for name in probe.authors:
+        for name in parse_json_list(authors_json):
             norm = normalize(name)
             if all(t in norm for t in tokens):
                 author_counts[norm] += 1

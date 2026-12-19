@@ -468,11 +468,11 @@ def _jpeg_bytes() -> bytes:
     return buf.getvalue()
 
 
-def test_gemini_photo_extraction_uses_isbn_hint(client):
+def test_gemini_photo_extraction_uses_isbn_hint(client, monkeypatch):
     from app.config import settings
 
     _setup_admin(client)
-    settings.gemini_api_key = "test-key"
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
     model_json = (
         '{"title": "EL DÍA QUE SE PERDIÓ EL AMOR", "authors": ["Autora Ejemplo"], '
         '"publisher": "Editorial Austral", "published_year": 2019, "isbn": "9780000000002", '
@@ -511,7 +511,6 @@ def test_gemini_photo_extraction_uses_isbn_hint(client):
             },
             data={"isbn": "978-956-12-3456-7"},
         )
-    settings.gemini_api_key = ""
 
     assert res.status_code == 200, res.text
     data = res.json()
@@ -527,14 +526,14 @@ def test_gemini_photo_extraction_uses_isbn_hint(client):
     assert "key=" not in captured["url"]
     images = [p for p in captured["body"]["input"] if p["type"] == "image"]
     assert len(images) == 2
-    assert "978-956-12-3456-7" in captured["body"]["input"][0]["text"]
+    assert "9789561234567" in captured["body"]["input"][0]["text"]
 
 
-def test_gemini_failure_falls_back_to_rapidocr(client):
+def test_gemini_failure_falls_back_to_rapidocr(client, monkeypatch):
     from app.config import settings
 
     _setup_admin(client)
-    settings.gemini_api_key = "test-key"
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
 
     class ErrorResponse:
         status_code = 429
@@ -550,10 +549,13 @@ def test_gemini_failure_falls_back_to_rapidocr(client):
     ):
         res = client.post(
             "/api/books/extract-photo",
-            files={"file": ("cover.jpg", _jpeg_bytes(), "image/jpeg")},
+            files={
+                "file": ("cover.jpg", _jpeg_bytes(), "image/jpeg"),
+                # An unreadable back cover is ignored instead of failing the request
+                "back_file": ("back.jpg", b"not an image", "image/jpeg"),
+            },
             data={"isbn": "9788437604947"},
         )
-    settings.gemini_api_key = ""
 
     assert res.status_code == 200
     data = res.json()

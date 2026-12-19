@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Book, BookTag, Copy, Loan, Location, ReadingLog, Tag, User
+from app.models import Book, BookTag, Copy, Location, Tag, User
 from app.schemas import (
     BookCreate,
     BookOut,
@@ -25,7 +25,7 @@ from app.services.metadata import (
     save_cover_bytes,
     search_metadata_by_text,
 )
-from app.services.search import book_match_clause, book_relevance, contains_all
+from app.services.catalog import BookFilters, query_books
 from app.services.vision import extract_book_from_photo
 
 router = APIRouter(prefix="/api/books", tags=["books"])
@@ -47,62 +47,20 @@ async def list_books(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    stmt = select(Book).options(
-        selectinload(Book.copies).selectinload(Copy.location),
-        selectinload(Book.copies).selectinload(Copy.loans),
-        selectinload(Book.book_tags).selectinload(BookTag.tag),
-        selectinload(Book.reading_logs),
+    filters = BookFilters(
+        q=q,
+        location_id=location_id,
+        tag_id=tag_id,
+        reading_status=reading_status,
+        loaned_only=loaned_only,
+        without_cover=without_cover,
+        sort=sort,  # type: ignore[arg-type]
+        language=language,
+        author=author,
+        limit=limit,
+        offset=offset,
     )
-
-    match_clause = book_match_clause(q) if q and q.strip() else None
-    if match_clause is not None:
-        stmt = stmt.where(match_clause)
-
-    if location_id is not None:
-        stmt = stmt.where(Book.copies.any(Copy.location_id == location_id))
-
-    if tag_id is not None:
-        stmt = stmt.where(Book.book_tags.any(BookTag.tag_id == tag_id))
-
-    if reading_status:
-        stmt = stmt.where(
-            Book.reading_logs.any(
-                (ReadingLog.user_id == current_user.id) & (ReadingLog.status == reading_status)
-            )
-        )
-
-    if loaned_only:
-        stmt = stmt.where(
-            Book.copies.any(Copy.loans.any(Loan.returned_at.is_(None)))
-        )
-
-    if without_cover:
-        stmt = stmt.where(Book.cover_path.is_(None) | (Book.cover_path == ""))
-
-    if language:
-        stmt = stmt.where(Book.language == language.strip().lower())
-
-    author_clause = contains_all(Book.authors_json, author) if author else None
-    if author_clause is not None:
-        stmt = stmt.where(author_clause)
-
-    # Total count with same filters
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = await db.scalar(count_stmt) or 0
-
-    if sort == "title_asc":
-        stmt = stmt.order_by(Book.title.asc(), Book.id.desc())
-    elif sort == "author_asc":
-        stmt = stmt.order_by(Book.authors_json.asc(), Book.title.asc())
-    elif sort == "year_desc":
-        stmt = stmt.order_by(Book.published_year.desc().nulls_last(), Book.title.asc())
-    elif match_clause is not None:
-        stmt = stmt.order_by(book_relevance(q or ""), Book.title.asc())
-    else:
-        stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc())
-
-    stmt = stmt.limit(limit).offset(offset)
-    books = (await db.execute(stmt)).scalars().all()
+    books, total = await query_books(db, current_user.id, filters)
     return {
         "items": [serialize_book(b, current_user.id) for b in books],
         "total": total,

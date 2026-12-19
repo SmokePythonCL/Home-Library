@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api';
+import { engineDescription } from '../visionEngines';
 import { McpConnectionsSection } from '../components/McpConnectionsSection';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -190,11 +191,7 @@ export function SettingsPage() {
             <p>
               Motor principal activo:{' '}
               <span className="font-semibold uppercase text-[var(--sage)]">
-                {vision.active_engine === 'gemini'
-                  ? `Gemini (${vision.gemini_model})`
-                  : vision.active_engine === 'vlm'
-                    ? `VLM Local (${vision.vlm_model || 'OpenAI-compatible'})`
-                    : 'RapidOCR (ONNX local)'}
+                {engineDescription(vision)}
               </span>
             </p>
             <p className="text-xs text-[var(--ink-muted)]">

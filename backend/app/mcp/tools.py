@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 import json
+import logging
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -26,9 +27,14 @@ from app.schemas import (
     CopyCreate,
     CopyUpdate,
     LoanCreate,
+    ReadingLogOut,
     ReadingLogUpsert,
 )
+from app.services.book_serializer import serialize_book
+from app.services.catalog import BookFilters, query_books
 from app.services.metadata import lookup_isbn_external, normalize_isbn
+
+logger = logging.getLogger(__name__)
 
 ReadingStatus = Literal["want_to_read", "reading", "read", "abandoned"]
 Condition = Literal["nuevo", "bueno", "usado", "danado"]
@@ -60,22 +66,9 @@ def _book_detail(book: BookOut) -> dict[str, Any]:
     return data
 
 
-async def _list_books(db: AsyncSession, user: User, **filters: Any) -> dict:
-    params: dict[str, Any] = {
-        "q": None,
-        "location_id": None,
-        "tag_id": None,
-        "reading_status": None,
-        "loaned_only": False,
-        "without_cover": False,
-        "sort": "recent",
-        "language": None,
-        "author": None,
-        "limit": 20,
-        "offset": 0,
-    }
-    params.update(filters)
-    return await books.list_books(**params, current_user=user, db=db)
+async def _list_books(db: AsyncSession, user: User, filters: BookFilters) -> dict:
+    found, total = await query_books(db, user.id, filters)
+    return {"total": total, "books": [_book_summary(serialize_book(b, user.id)) for b in found]}
 
 
 # --- Read tools -------------------------------------------------------------
@@ -99,20 +92,8 @@ class SearchBooksArgs(ToolArgs):
 
 
 async def search_books(args: SearchBooksArgs, db: AsyncSession, user: User) -> dict:
-    res = await _list_books(
-        db,
-        user,
-        q=args.query,
-        author=args.author,
-        location_id=args.location_id,
-        tag_id=args.tag_id,
-        reading_status=args.reading_status,
-        loaned_only=args.loaned_only,
-        sort=args.sort,
-        limit=args.limit,
-        offset=args.offset,
-    )
-    return {"total": res["total"], "books": [_book_summary(b) for b in res["items"]]}
+    filters = BookFilters(q=args.query, **args.model_dump(exclude={"query"}))
+    return await _list_books(db, user, filters)
 
 
 class BookIdArgs(ToolArgs):
@@ -176,8 +157,7 @@ class ReadingListArgs(ToolArgs):
 
 
 async def get_reading_list(args: ReadingListArgs, db: AsyncSession, user: User) -> dict:
-    res = await _list_books(db, user, reading_status=args.status, limit=args.limit)
-    return {"total": res["total"], "books": [_book_summary(b) for b in res["items"]]}
+    return await _list_books(db, user, BookFilters(reading_status=args.status, limit=args.limit))
 
 
 # --- Write tools ------------------------------------------------------------
@@ -355,14 +335,7 @@ async def set_reading_status(args: SetReadingStatusArgs, db: AsyncSession, user:
     log = await reading.upsert_reading_log(
         book_id=args.book_id, payload=ReadingLogUpsert(**merged), current_user=user, db=db
     )
-    return {
-        "book_id": log.book_id,
-        "status": log.status,
-        "rating": log.rating,
-        "notes": log.notes,
-        "started_at": log.started_at.isoformat() if log.started_at else None,
-        "finished_at": log.finished_at.isoformat() if log.finished_at else None,
-    }
+    return ReadingLogOut.model_validate(log).model_dump(mode="json", exclude={"id", "user_id"})
 
 
 # --- Registry ---------------------------------------------------------------
@@ -375,6 +348,7 @@ class Tool:
     args_model: type[ToolArgs]
     handler: Callable[[Any, AsyncSession, User], Awaitable[Any]]
     read_only: bool
+    open_world: bool = False
 
     def definition(self) -> dict[str, Any]:
         schema = self.args_model.model_json_schema()
@@ -388,7 +362,7 @@ class Tool:
                 "readOnlyHint": self.read_only,
                 "destructiveHint": False,
                 "idempotentHint": self.read_only,
-                "openWorldHint": self.name in {"lookup_isbn", "create_book"},
+                "openWorldHint": self.open_world,
             },
         }
 
@@ -398,13 +372,13 @@ TOOLS: dict[str, Tool] = {
     for t in [
         Tool("search_books", "Busca libros del catálogo por texto parcial y filtros. Devuelve resúmenes con ID, ubicación, etiquetas y estado de lectura.", SearchBooksArgs, search_books, True),
         Tool("get_book", "Ficha completa de un libro: ejemplares (con ID y préstamo activo), etiquetas, sinopsis y lectura del usuario.", BookIdArgs, get_book, True),
-        Tool("lookup_isbn", "Indica si un ISBN ya está en la biblioteca y, si no, qué datos devuelven los catálogos externos. No crea nada.", LookupIsbnArgs, lookup_isbn, True),
+        Tool("lookup_isbn", "Indica si un ISBN ya está en la biblioteca y, si no, qué datos devuelven los catálogos externos. No crea nada.", LookupIsbnArgs, lookup_isbn, True, open_world=True),
         Tool("list_locations", "Lista las estanterías/ubicaciones con su ID y cantidad de ejemplares.", NoArgs, list_locations_tool, True),
         Tool("list_tags", "Lista las etiquetas con su ID y cantidad de libros.", NoArgs, list_tags_tool, True),
         Tool("get_stats", "Estadísticas del catálogo: totales, préstamos, lectura del año, idiomas y autores frecuentes.", NoArgs, get_stats, True),
         Tool("list_loans", "Lista préstamos (por defecto activos) con prestatario, fecha de vencimiento y si están vencidos.", ListLoansArgs, list_loans_tool, True),
         Tool("get_reading_list", "Libros del usuario conectado en un estado de lectura (por leer, leyendo, leídos, abandonados).", ReadingListArgs, get_reading_list, True),
-        Tool("create_book", "Agrega un libro nuevo con un primer ejemplar. Con ISBN completa los datos desde catálogos externos; si el ISBN ya existe falla y conviene usar add_copy.", CreateBookArgs, create_book, False),
+        Tool("create_book", "Agrega un libro nuevo con un primer ejemplar. Con ISBN completa los datos desde catálogos externos; si el ISBN ya existe falla y conviene usar add_copy.", CreateBookArgs, create_book, False, open_world=True),
         Tool("update_book", "Corrige datos de la ficha de un libro. Solo cambia los campos enviados.", UpdateBookArgs, update_book, False),
         Tool("add_copy", "Agrega otro ejemplar físico de un libro existente.", AddCopyArgs, add_copy, False),
         Tool("update_copy", "Mueve un ejemplar de estantería o cambia su estado/propietario/notas.", UpdateCopyArgs, update_copy, False),
@@ -438,3 +412,8 @@ async def call_tool(name: str, arguments: dict[str, Any], db: AsyncSession, user
     except HTTPException as exc:
         await db.rollback()
         return _text_result(str(exc.detail), is_error=True)
+    except Exception:
+        # Keep one failing tool from turning the whole JSON-RPC batch into a 500.
+        await db.rollback()
+        logger.exception("MCP tool %s failed", name)
+        return _text_result("Error interno al ejecutar la herramienta", is_error=True)

@@ -4,6 +4,7 @@ import type {
   CopyItem,
   GlobalSearchResponse,
   McpConnection,
+  OAuthRequestInfo,
   IsbnLookupResponse,
   LoanItem,
   LocationItem,
@@ -96,7 +97,7 @@ export const api = {
     request<GlobalSearchResponse>(`/api/search?q=${encodeURIComponent(q)}&limit=6`, { signal }),
   getBook: (id: number) => request<Book>(`/api/books/${id}`),
   validateOAuthRequest: (params: Record<string, string>) =>
-    request<{ client_name: string; redirect_host: string; scope: string }>(
+    request<OAuthRequestInfo>(
       `/api/oauth/authorize/validate?${new URLSearchParams(params).toString()}`
     ),
   authorizeOAuth: (body: Record<string, string | null>) =>

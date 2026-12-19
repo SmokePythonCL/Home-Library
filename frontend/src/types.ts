@@ -165,11 +165,18 @@ export interface BackupStatus {
 
 export interface VisionStatus {
   active_engine: 'gemini' | 'vlm' | 'rapidocr';
-  gemini_configured?: boolean;
+  gemini_configured: boolean;
   gemini_model?: string | null;
   vlm_configured: boolean;
   vlm_model?: string | null;
   rapidocr_available: boolean;
+}
+
+export interface OAuthRequestInfo {
+  client_name: string;
+  redirect_host: string;
+  redirect_is_loopback: boolean;
+  scope: string;
 }
 
 export interface McpConnection {
@@ -182,7 +189,7 @@ export interface McpConnection {
 }
 
 export interface GlobalSearchResponse {
-  books_total?: number;
+  books_total: number;
   books: {
     id: number;
     title: string;

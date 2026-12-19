@@ -247,6 +247,10 @@ class OAuthToken(Base):
     )
     access_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # Last rotated-out refresh token: presenting it again means the chain leaked -> revoke.
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Code that minted this token, so a replayed code revokes what it issued.
+    auth_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     scope: Mapped[str] = mapped_column(String(160), nullable=False, default="mcp")
     resource: Mapped[str] = mapped_column(Text, nullable=False, default="")
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

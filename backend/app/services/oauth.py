@@ -19,6 +19,8 @@ from app.models import OAuthToken, User
 
 ACCESS_TOKEN_TTL = timedelta(hours=1)
 REFRESH_TOKEN_TTL = timedelta(days=30)
+# Rotation slides the refresh window, but a grant never outlives this from its first authorization.
+GRANT_MAX_LIFETIME = timedelta(days=90)
 CODE_TTL = timedelta(minutes=2)
 SCOPE = "mcp"
 
@@ -90,7 +92,8 @@ def is_valid_redirect_uri(uri: str) -> bool:
         parsed = urlparse(uri)
     except ValueError:
         return False
-    if parsed.fragment or not parsed.hostname:
+    # Userinfo lets "https://claude.ai@evil.example/cb" pass for claude.ai on the consent page.
+    if parsed.fragment or not parsed.hostname or parsed.username or parsed.password:
         return False
     if parsed.scheme == "https":
         return True
@@ -111,15 +114,33 @@ class RateLimiter:
         if len(hits) >= limit:
             return False
         hits.append(now)
+        if len(self._hits) > 10_000:
+            self._prune(now, window_seconds)
         return True
+
+    def _prune(self, now: float, window_seconds: float) -> None:
+        stale = [k for k, h in self._hits.items() if not h or now - h[-1] > window_seconds]
+        for key in stale:
+            del self._hits[key]
 
 
 rate_limiter = RateLimiter()
 
 
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
-    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "local")
+    """Client IP for rate limiting.
+
+    Forwarding headers are only trusted from a loopback peer (cloudflared on the
+    same host); a LAN client talking to the port directly cannot spoof them.
+    """
+    peer = request.client.host if request.client else "local"
+    if peer in _LOOPBACK:
+        forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
+        return forwarded.split(",")[0].strip() or peer
+    return peer
 
 
 def bearer_token(request: Request) -> str | None:

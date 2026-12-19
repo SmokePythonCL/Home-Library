@@ -164,17 +164,72 @@ def test_full_oauth_flow_and_mcp_tools(client):
     rotated = res.json()
     assert _rpc(client, access, "ping").status_code == 401
     assert _rpc(client, rotated["access_token"], "ping").status_code == 200
-    reuse = client.post(
-        "/api/oauth/token",
-        data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": client_id},
-    )
-    assert reuse.status_code == 400
-
     # Revocation from Settings
     conns = client.get("/api/oauth/connections").json()
     assert len(conns) == 1 and conns[0]["client_name"] == "Claude"
     assert client.delete(f"/api/oauth/connections/{conns[0]['id']}").status_code == 204
     assert _rpc(client, rotated["access_token"], "ping").status_code == 401
+
+
+def test_refresh_reuse_and_code_replay_revoke_the_grant(client):
+    _setup_admin(client)
+    client_id, tokens = _connect(client)
+
+    def refresh(token):
+        return client.post(
+            "/api/oauth/token",
+            data={"grant_type": "refresh_token", "refresh_token": token, "client_id": client_id},
+        )
+
+    rotated = refresh(tokens["refresh_token"]).json()
+    # The old refresh token shows up again (stolen copy): the whole grant is revoked.
+    reuse = refresh(tokens["refresh_token"])
+    assert reuse.status_code == 400 and "reutilizado" in reuse.json()["error_description"]
+    assert _rpc(client, rotated["access_token"], "ping").status_code == 401
+    assert refresh(rotated["refresh_token"]).status_code == 400
+    assert client.get("/api/oauth/connections").json() == []
+
+    # Replaying an authorization code revokes the tokens it minted.
+    verifier, challenge = _pkce()
+    params = _authorize(client, client_id, challenge)
+    exchange = {
+        "grant_type": "authorization_code",
+        "code": params["code"],
+        "redirect_uri": REDIRECT,
+        "code_verifier": verifier,
+        "client_id": client_id,
+    }
+    first = client.post("/api/oauth/token", data=exchange)
+    assert first.status_code == 200
+    assert client.post("/api/oauth/token", data=exchange).status_code == 400
+    assert _rpc(client, first.json()["access_token"], "ping").status_code == 401
+
+
+def test_consent_shows_hostname_and_rejects_userinfo(client):
+    _setup_admin(client)
+    res = client.post(
+        "/api/oauth/register",
+        json={"client_name": "Claude", "redirect_uris": ["https://claude.ai@evil.example/cb"]},
+    )
+    assert res.status_code == 400
+
+    reg = client.post(
+        "/api/oauth/register",
+        json={"client_name": "Claude", "redirect_uris": ["https://evil.example:8443/cb"]},
+    ).json()
+    _, challenge = _pkce()
+    info = client.get(
+        "/api/oauth/authorize/validate",
+        params={
+            "client_id": reg["client_id"],
+            "redirect_uri": "https://evil.example:8443/cb",
+            "response_type": "code",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        },
+    ).json()
+    assert info["redirect_host"] == "evil.example"
+    assert info["redirect_is_loopback"] is False
 
 
 def test_oauth_rejections(client):

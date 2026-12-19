@@ -37,7 +37,7 @@ URL del servidor: `https://biblioteca.tu-dominio.cl/api/mcp` (también aparece e
   { "mcpServers": { "home-library": { "url": "https://biblioteca.tu-dominio.cl/api/mcp" } } }
   ```
 
-Al conectar se abre `/oauth/authorize`: si no hay sesión pide usuario y contraseña de la biblioteca, luego muestra qué podrá hacer el asistente y pide **Autorizar acceso**. El access token dura 1 hora y el refresh token 30 días (rota en cada uso). Los préstamos y el estado de lectura quedan a nombre de quien autorizó.
+Al conectar se abre `/oauth/authorize`: si no hay sesión pide usuario y contraseña de la biblioteca, luego muestra qué podrá hacer el asistente y pide **Autorizar acceso**. El access token dura 1 hora y el refresh token 30 días (rota en cada uso); una autorización vence a los 90 días aunque se use a diario, y entonces hay que volver a autorizar. Los préstamos y el estado de lectura quedan a nombre de quien autorizó.
 
 Las conexiones activas se ven y revocan en **Ajustes → Conexiones MCP** (cada usuario ve las suyas; un administrador ve todas).
 
@@ -69,8 +69,11 @@ Para probar el flujo completo en local: `npx @modelcontextprotocol/inspector` ap
 
 ## Notas de seguridad
 
-- Tokens y códigos son opacos y solo se guarda su SHA-256. Un código que falla PKCE queda inutilizado.
+- Tokens y códigos son opacos y solo se guarda su SHA-256. Un código que falla PKCE queda inutilizado; si un código ya canjeado se vuelve a presentar, se revocan los tokens que emitió.
+- Si llega un refresh token que ya fue rotado (señal de copia robada), se revoca la conexión completa.
+- La página de consentimiento muestra el dominio real de retorno y advierte que el nombre del cliente no está verificado; no se aceptan `redirect_uri` con usuario/contraseña (`https://claude.ai@otro.dominio`). No puede embeberse en iframes (`frame-ancestors 'none'`).
 - Los tokens OAuth no sirven para la API REST, y la cookie/JWT de sesión no sirve para `/api/mcp`.
 - `redirect_uri` debe ser `https` o `http://localhost`/`127.0.0.1`; se compara exactamente con lo registrado.
 - El consentimiento (`POST /api/oauth/authorize`) solo acepta JSON con la cookie de sesión, por lo que un formulario de otro sitio no puede autorizar en tu nombre.
-- Límite de peticiones en memoria por IP (registro, token) y por usuario+IP (MCP).
+- Límite de peticiones en memoria por IP (registro, token) y por usuario+IP (MCP). `CF-Connecting-IP`/`X-Forwarded-For` solo se creen si la conexión viene de loopback (cloudflared en el mismo host); un equipo de la LAN que hable directo al puerto no puede falsearlos.
+- Los registros de clientes que no completan una autorización en 24 h y los códigos vencidos se borran solos.

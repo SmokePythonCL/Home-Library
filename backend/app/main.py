@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -24,9 +25,16 @@ from app.routers import (
 from app.services.backup import weekly_backup_loop
 
 
+logger = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_dirs()
+    if not settings.public_url.strip():
+        logger.warning(
+            "PUBLIC_URL no está definido: el issuer OAuth del MCP se deduce de los headers Host/X-Forwarded-Host"
+        )
     await init_db()
     backup_task = asyncio.create_task(weekly_backup_loop())
     try:
@@ -72,14 +80,19 @@ if static_root.exists() and (static_root / "index.html").exists():
             raise HTTPException(status_code=404, detail="Not found")
         candidate = static_root / full_path
         no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}
+        # The SPA hosts the OAuth consent page: never let other sites frame it (clickjacking).
+        spa_headers = {
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "X-Frame-Options": "DENY",
+        }
         if full_path and candidate.is_file():
-            headers = (
-                {"Cache-Control": "no-cache, no-store, must-revalidate"}
-                if candidate.name in no_cache_names or full_path.startswith("workbox-")
-                else {}
-            )
+            if candidate.suffix == ".html":
+                # Also when the service worker precaches /index.html directly.
+                headers = spa_headers
+            elif candidate.name in no_cache_names or full_path.startswith("workbox-"):
+                headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+            else:
+                headers = {}
             return FileResponse(candidate, headers=headers)
-        return FileResponse(
-            static_root / "index.html",
-            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
-        )
+        return FileResponse(static_root / "index.html", headers=spa_headers)

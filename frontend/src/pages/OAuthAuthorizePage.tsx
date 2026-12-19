@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Check, Loader2, ShieldAlert, X } from 'lucide-react';
 import { api } from '../api';
+import type { OAuthRequestInfo } from '../types';
 import { useAuth } from '../context/AuthContext';
 
 const PERMISSIONS = [
@@ -14,7 +15,7 @@ const PERMISSIONS = [
 export function OAuthAuthorizePage() {
   const [params] = useSearchParams();
   const { user } = useAuth();
-  const [info, setInfo] = useState<{ client_name: string; redirect_host: string } | null>(null);
+  const [info, setInfo] = useState<OAuthRequestInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<'allow' | 'deny' | null>(null);
 
@@ -83,10 +84,23 @@ export function OAuthAuthorizePage() {
 
         {info && (
           <>
-            <p className="text-sm">
-              <strong>{info.client_name}</strong> quiere acceder a la biblioteca en tu nombre.
-              Volverás a <code className="text-xs px-1.5 py-0.5 rounded bg-[var(--surface-elevated)]">{info.redirect_host}</code>.
-            </p>
+            <div className="space-y-2">
+              <p className="text-sm">
+                Una aplicación que se presenta como <strong>«{info.client_name}»</strong> quiere
+                acceder a la biblioteca en tu nombre.
+              </p>
+              <div className="p-3 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)]">
+                <p className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
+                  Al autorizar volverás a
+                </p>
+                <p className="font-mono text-base font-semibold break-all">{info.redirect_host}</p>
+                <p className="text-xs text-[var(--ink-muted)] mt-1">
+                  {info.redirect_is_loopback
+                    ? 'Es una aplicación en tu propio equipo (por ejemplo Claude Code).'
+                    : 'El nombre lo elige la propia aplicación y no está verificado: autoriza solo si este dominio es del asistente que acabas de conectar tú.'}
+                </p>
+              </div>
+            </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)] mb-2">
                 Podrá

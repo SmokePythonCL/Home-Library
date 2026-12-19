@@ -6,6 +6,7 @@ the SPA route /oauth/authorize, which uses the regular session cookie.
 """
 
 import base64
+from datetime import timedelta
 import json
 from typing import Literal
 from urllib.parse import unquote, urlencode, urlparse
@@ -13,7 +14,7 @@ from urllib.parse import unquote, urlencode, urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +24,7 @@ from app.models import OAuthClient, OAuthCode, OAuthToken, User
 from app.services.oauth import (
     ACCESS_TOKEN_TTL,
     CODE_TTL,
+    GRANT_MAX_LIFETIME,
     REFRESH_TOKEN_TTL,
     SCOPE,
     client_ip,
@@ -131,6 +133,16 @@ async def register_client(request: Request, db: AsyncSession = Depends(get_db)) 
             "invalid_redirect_uri", "redirect_uri debe ser https o http://localhost sin fragmento"
         )
 
+    # Housekeeping: drop registrations that never completed an authorization within a day.
+    stale_before = utcnow() - timedelta(days=1)
+    await db.execute(
+        delete(OAuthClient).where(
+            OAuthClient.created_at < stale_before,
+            ~exists().where(OAuthToken.client_id == OAuthClient.client_id),
+            ~exists().where(OAuthCode.client_id == OAuthClient.client_id),
+        )
+    )
+
     client_id = f"mcp_{generate_token(18)}"
     secret = None if payload.token_endpoint_auth_method == "none" else generate_token(32)
     db.add(
@@ -185,9 +197,12 @@ async def validate_authorization_request(
         raise HTTPException(status_code=400, detail="response_type debe ser 'code'")
     if code_challenge_method != "S256" or not is_valid_code_challenge(code_challenge):
         raise HTTPException(status_code=400, detail="Se requiere PKCE con S256")
+    parsed = urlparse(redirect_uri)
     return {
         "client_name": client.client_name,
-        "redirect_host": urlparse(redirect_uri).netloc,
+        # hostname (not netloc) so ports/userinfo cannot dress up the destination
+        "redirect_host": parsed.hostname,
+        "redirect_is_loopback": parsed.hostname in {"localhost", "127.0.0.1", "::1"},
         "scope": SCOPE,
     }
 
@@ -226,6 +241,9 @@ async def authorize(
         return redirect({"error": "access_denied"})
     if payload.code_challenge_method != "S256" or not is_valid_code_challenge(payload.code_challenge):
         return redirect({"error": "invalid_request", "error_description": "PKCE S256 requerido"})
+
+    # Housekeeping: codes are single-use and short-lived, nothing reads expired ones.
+    await db.execute(delete(OAuthCode).where(OAuthCode.expires_at < utcnow() - timedelta(days=1)))
 
     code = generate_token(32)
     db.add(
@@ -306,20 +324,32 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRes
         if not code or not redirect_uri or not verifier:
             return _oauth_error("invalid_request", "Faltan code, redirect_uri o code_verifier")
 
-        auth_code = await db.get(OAuthCode, hash_token(code))
-        if (
-            auth_code is None
-            or auth_code.client_id != client_id
-            or auth_code.used_at is not None
-            or auth_code.expires_at <= now
-            or auth_code.redirect_uri != redirect_uri
-        ):
+        code_hash = hash_token(code)
+        auth_code = await db.get(OAuthCode, code_hash)
+        if auth_code is None or auth_code.client_id != client_id:
             return _oauth_error("invalid_grant", "Código de autorización inválido o expirado")
-        # Mark the code as used before PKCE so a failed verifier also burns it.
-        auth_code.used_at = now
-        if not verify_pkce_s256(verifier, auth_code.code_challenge):
+        if auth_code.used_at is not None:
+            # Replayed code: revoke whatever it already minted (RFC 6749 §4.1.2).
+            await db.execute(
+                update(OAuthToken)
+                .where(OAuthToken.auth_code_hash == code_hash, OAuthToken.revoked_at.is_(None))
+                .values(revoked_at=now)
+            )
             await db.commit()
-            return _oauth_error("invalid_grant", "Verificación PKCE fallida")
+            return _oauth_error("invalid_grant", "Código de autorización inválido o expirado")
+        if auth_code.expires_at <= now or auth_code.redirect_uri != redirect_uri:
+            return _oauth_error("invalid_grant", "Código de autorización inválido o expirado")
+
+        # Claim the code atomically; a concurrent request with the same code loses here.
+        # It is burned before PKCE so a wrong verifier also consumes it.
+        claimed = await db.execute(
+            update(OAuthCode)
+            .where(OAuthCode.code_hash == code_hash, OAuthCode.used_at.is_(None))
+            .values(used_at=now)
+        )
+        if claimed.rowcount != 1 or not verify_pkce_s256(verifier, auth_code.code_challenge):
+            await db.commit()
+            return _oauth_error("invalid_grant", "Código inválido o verificación PKCE fallida")
 
         access, refresh = generate_token(32), generate_token(32)
         db.add(
@@ -328,6 +358,7 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRes
                 user_id=auth_code.user_id,
                 access_token_hash=hash_token(access),
                 refresh_token_hash=hash_token(refresh),
+                auth_code_hash=code_hash,
                 scope=auth_code.scope,
                 resource=auth_code.resource,
                 expires_at=now + ACCESS_TOKEN_TTL,
@@ -341,10 +372,19 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRes
         refresh_token = params.get("refresh_token", "").strip()
         if not refresh_token:
             return _oauth_error("invalid_request", "Falta refresh_token")
+        presented = hash_token(refresh_token)
+        reused = (
+            await db.execute(select(OAuthToken).where(OAuthToken.previous_refresh_hash == presented))
+        ).scalar_one_or_none()
+        if reused is not None:
+            # An already-rotated refresh token came back: someone else holds the chain.
+            if reused.revoked_at is None:
+                reused.revoked_at = now
+                await db.commit()
+            return _oauth_error("invalid_grant", "refresh_token reutilizado; acceso revocado")
+
         existing = (
-            await db.execute(
-                select(OAuthToken).where(OAuthToken.refresh_token_hash == hash_token(refresh_token))
-            )
+            await db.execute(select(OAuthToken).where(OAuthToken.refresh_token_hash == presented))
         ).scalar_one_or_none()
         if (
             existing is None
@@ -355,11 +395,21 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONRes
             return _oauth_error("invalid_grant", "refresh_token inválido o expirado")
 
         access, refresh = generate_token(32), generate_token(32)
-        existing.access_token_hash = hash_token(access)
-        existing.refresh_token_hash = hash_token(refresh)
-        existing.expires_at = now + ACCESS_TOKEN_TTL
-        existing.refresh_expires_at = now + REFRESH_TOKEN_TTL
+        grant_deadline = (existing.created_at or now) + GRANT_MAX_LIFETIME
+        rotated = await db.execute(
+            update(OAuthToken)
+            .where(OAuthToken.id == existing.id, OAuthToken.refresh_token_hash == presented)
+            .values(
+                access_token_hash=hash_token(access),
+                refresh_token_hash=hash_token(refresh),
+                previous_refresh_hash=presented,
+                expires_at=now + ACCESS_TOKEN_TTL,
+                refresh_expires_at=min(now + REFRESH_TOKEN_TTL, grant_deadline),
+            )
+        )
         await db.commit()
+        if rotated.rowcount != 1:
+            return _oauth_error("invalid_grant", "refresh_token ya utilizado")
         return _token_response(access, refresh)
 
     return _oauth_error("unsupported_grant_type", "grant_type no soportado")

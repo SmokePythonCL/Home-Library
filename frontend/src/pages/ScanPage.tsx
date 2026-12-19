@@ -22,6 +22,13 @@ import { IsbnScanner } from '../components/IsbnScanner';
 import type { Book, LocationItem, MetadataCandidate, TagItem } from '../types';
 
 type Tab = 'isbn' | 'photo' | 'manual';
+type BookSource = 'isbn' | 'ocr' | 'vlm' | 'gemini' | 'manual';
+
+const ENGINE_LABELS: Record<string, string> = {
+  gemini: 'Gemini',
+  vlm: 'VLM local',
+  rapidocr: 'RapidOCR (sin conexión)',
+};
 
 interface BurstEntry {
   isbn: string;
@@ -54,6 +61,9 @@ export function ScanPage() {
   const [ocrEngine, setOcrEngine] = useState<string | null>(null);
   const [ocrSuggestions, setOcrSuggestions] = useState<MetadataCandidate[]>([]);
   const [uploadedCoverPath, setUploadedCoverPath] = useState<string | null>(null);
+  const [photoIsbnHint, setPhotoIsbnHint] = useState<string | null>(null);
+  const [lastCoverFile, setLastCoverFile] = useState<File | null>(null);
+  const [backCoverFile, setBackCoverFile] = useState<File | null>(null);
 
   // Manual text search state
   const [manualQuery, setManualQuery] = useState('');
@@ -74,7 +84,7 @@ export function ScanPage() {
   const [categories, setCategories] = useState<string[]>([]);
   const [coverUrl, setCoverUrl] = useState('');
   const [coverPath, setCoverPath] = useState('');
-  const [source, setSource] = useState<'isbn' | 'ocr' | 'vlm' | 'manual'>('manual');
+  const [source, setSource] = useState<BookSource>('manual');
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverUrlInputOpen, setCoverUrlInputOpen] = useState(false);
@@ -103,7 +113,7 @@ export function ScanPage() {
 
   const applyCandidate = (
     c: MetadataCandidate,
-    src: 'isbn' | 'ocr' | 'vlm' | 'manual',
+    src: BookSource,
     keepUploadedCover = false
   ) => {
     setTitle(c.title || '');
@@ -211,6 +221,9 @@ export function ScanPage() {
   };
 
   const handleIndividualIsbn = async (code: string) => {
+    setPhotoIsbnHint(null);
+    setLastCoverFile(null);
+    setBackCoverFile(null);
     setLookupError(null);
     setExistingBook(null);
     setNotFoundIsbn(null);
@@ -249,19 +262,24 @@ export function ScanPage() {
     }
   };
 
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const openPhotoForIsbn = (isbn: string) => {
+    setPhotoIsbnHint(isbn);
+    setIsbn13(isbn);
+    setTab('photo');
+  };
+
+  const runPhotoExtraction = async (cover: File, back: File | null) => {
     setExtracting(true);
     setLookupError(null);
     setSavedBook(null);
     try {
-      const res = await api.extractPhoto(file);
+      const res = await api.extractPhoto(cover, { backFile: back, isbn: photoIsbnHint });
       setOcrEngine(res.engine);
       setUploadedCoverPath(res.uploaded_cover_path || null);
       setOcrSuggestions(res.suggestions);
-      applyCandidate(res.extracted, res.engine === 'vlm' ? 'vlm' : 'ocr', true);
+      const src: BookSource =
+        res.engine === 'gemini' ? 'gemini' : res.engine === 'vlm' ? 'vlm' : 'ocr';
+      applyCandidate(res.extracted, src, true);
       if (res.uploaded_cover_path) {
         setCoverPath(res.uploaded_cover_path);
       }
@@ -270,6 +288,22 @@ export function ScanPage() {
     } finally {
       setExtracting(false);
     }
+  };
+
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLastCoverFile(file);
+    void runPhotoExtraction(file, backCoverFile);
+  };
+
+  const handleBackCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackCoverFile(file);
+    if (lastCoverFile) void runPhotoExtraction(lastCoverFile, file);
   };
 
   const handleFormCoverUrlImport = async (urlOverride?: string) => {
@@ -328,6 +362,8 @@ export function ScanPage() {
 
   const handleRemoveCoverPhoto = () => {
     setUploadedCoverPath(null);
+    setLastCoverFile(null);
+    setBackCoverFile(null);
     setCoverPath('');
     setCoverUrl('');
   };
@@ -406,6 +442,11 @@ export function ScanPage() {
       setCoverPath('');
       setCoverUrl('');
       setUploadedCoverPath(null);
+      setPhotoIsbnHint(null);
+      setLastCoverFile(null);
+      setBackCoverFile(null);
+      setOcrEngine(null);
+      setOcrSuggestions([]);
       setFormLocationId('');
       setCoverUrlInput('');
       setCoverUrlInputOpen(false);
@@ -588,8 +629,7 @@ export function ScanPage() {
                         type="button"
                         onClick={() => {
                           setBurstMode(false);
-                          setIsbn13(item.isbn);
-                          setTab('photo');
+                          openPhotoForIsbn(item.isbn);
                         }}
                         className="text-xs px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white shrink-0"
                       >
@@ -611,13 +651,30 @@ export function ScanPage() {
             <Sparkles className="w-8 h-8 mx-auto text-[var(--accent)]" />
             <div>
               <h3 className="font-serif-editorial text-lg font-semibold">
-                Extracción local desde foto
+                Completar ficha desde foto
               </h3>
               <p className="text-xs text-[var(--ink-muted)] max-w-md mx-auto mt-1">
-                Saca una foto a la portada o página legal. Se procesa localmente con RapidOCR (o tu
-                VLM local si está configurado) y se guarda la foto como portada.
+                Saca una foto a la portada; la contraportada es opcional y ayuda con la sinopsis y
+                la editorial. Se lee con Gemini si está configurado; si no, con tu VLM local o
+                RapidOCR sin conexión. La foto queda como portada y revisas los datos antes de
+                guardar.
               </p>
             </div>
+            {photoIsbnHint && (
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)] text-xs">
+                <span>
+                  ISBN escaneado: <strong>{photoIsbnHint}</strong> (se conserva en la ficha)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPhotoIsbnHint(null)}
+                  className="p-0.5 rounded-full hover:bg-[var(--surface)]"
+                  aria-label="Quitar ISBN escaneado"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium cursor-pointer">
               {extracting ? (
                 <>
@@ -637,9 +694,40 @@ export function ScanPage() {
                 disabled={extracting}
               />
             </label>
+            <div>
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] cursor-pointer hover:underline">
+                <Camera className="w-3.5 h-3.5" />
+                {backCoverFile
+                  ? 'Cambiar contraportada'
+                  : lastCoverFile
+                    ? 'Añadir contraportada y volver a analizar'
+                    : 'Añadir contraportada (opcional)'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleBackCoverChange}
+                  className="hidden"
+                  disabled={extracting}
+                />
+              </label>
+              {backCoverFile && (
+                <span className="ml-2 text-xs text-[var(--ink-muted)]">
+                  Contraportada lista{' '}
+                  <button
+                    type="button"
+                    onClick={() => setBackCoverFile(null)}
+                    className="underline"
+                  >
+                    quitar
+                  </button>
+                </span>
+              )}
+            </div>
             {ocrEngine && (
               <div className="text-xs text-[var(--ink-muted)]">
-                Motor usado: <span className="font-medium uppercase">{ocrEngine}</span>
+                Leído con:{' '}
+                <span className="font-medium">{ENGINE_LABELS[ocrEngine] ?? ocrEngine}</span>
               </div>
             )}
             {uploadedCoverPath && (
@@ -804,16 +892,18 @@ export function ScanPage() {
       {notFoundIsbn && (
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-sm">
-            No encontramos el ISBN <strong>{notFoundIsbn}</strong> en Google Books ni Open Library.
-            Puedes completar los datos abajo o sacar una foto.
+            No encontramos el ISBN <strong>{notFoundIsbn}</strong> en los catálogos externos.
+            Saca una foto a la portada para completar la ficha, o rellena los datos abajo.
           </div>
+          {tab !== 'photo' && (
           <button
             type="button"
-            onClick={() => setTab('photo')}
-            className="px-3.5 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium shrink-0"
+            onClick={() => openPhotoForIsbn(isbn13 || notFoundIsbn)}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium shrink-0"
           >
-            Pasar a Foto (OCR)
+            <Camera className="w-3.5 h-3.5" /> Completar con foto
           </button>
+          )}
         </div>
       )}
 

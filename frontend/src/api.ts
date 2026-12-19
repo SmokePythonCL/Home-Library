@@ -116,9 +116,11 @@ export const api = {
     request<{ title?: string; authors: string[]; cover_url: string }[]>(
       `/api/books/search-covers?q=${encodeURIComponent(q)}`
     ),
-  extractPhoto: (file: File) => {
+  extractPhoto: (file: File, opts: { backFile?: File | null; isbn?: string | null } = {}) => {
     const fd = new FormData();
     fd.append('file', file);
+    if (opts.backFile) fd.append('back_file', opts.backFile);
+    if (opts.isbn) fd.append('isbn', opts.isbn);
     return request<PhotoExtractResponse>('/api/books/extract-photo', { method: 'POST', body: fd });
   },
   uploadTempCover: (file: File) => {

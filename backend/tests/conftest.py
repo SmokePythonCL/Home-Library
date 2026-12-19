@@ -14,6 +14,7 @@ def client(tmp_path: Path):
     settings.data_dir = tmp_path / "data"
     settings.secret_key = "test-secret-key"
     settings.local_vlm_base_url = ""
+    settings.gemini_api_key = ""
     settings.ensure_dirs()
 
     asyncio.run(reset_engine())

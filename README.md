@@ -11,9 +11,10 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Validación estricta de códigos `EAN-13` de libros (`978` / `979`) con dígito verificador, vibración, pitido y bloqueo anti-rebote de 2 segundos.
   - Detección de duplicados locales (suma **+1 ejemplar** en un toque sin duplicar la ficha).
   - Consulta concurrente a **Google Books API** y **Open Library API** con fusión inteligente y descarga/caché local de portadas en `.webp` (máx. 800 px de alto).
-- **Extracción local desde foto (Sin ISBN)**:
-  - Procesamiento 100% local con **RapidOCR (`rapidocr-onnxruntime`)** + heurística de tamaño/posición para sugerir título, autor, editorial e ISBN impreso.
-  - Soporte opcional para un **VLM local** (NPU/GPU u Ollama en LAN) compatible con OpenAI (`/v1/chat/completions`), con fallback automático a RapidOCR.
+- **Completar ficha desde foto (cuando el ISBN no aparece o el libro no tiene)**:
+  - Si el ISBN no se encuentra, el botón **Completar con foto** abre la cámara y conserva el ISBN escaneado como pista; también disponible en el modo ráfaga.
+  - Motores en cascada: **Gemini** (`GEMINI_API_KEY`, portada + contraportada opcional, salida JSON con esquema) → **VLM local** OpenAI-compatible (`LOCAL_VLM_BASE_URL`) → **RapidOCR** 100% local sin conexión.
+  - El resultado rellena el formulario para revisarlo; nunca se guarda automáticamente.
 - **Importación y exportación Excel / CSV / JSON**:
   - Asistente de 3 pasos para `.xlsx` y `.csv` con vista previa, mapeo automático de columnas (ES/EN), deduplicación, creación automática de estanterías/etiquetas y enriquecimiento opcional por ISBN.
   - Exportación completa del catálogo a `.xlsx`, `.csv` o `.json`.
@@ -93,6 +94,9 @@ mkdir -p ~/home-library && cd ~/home-library
 | `LOCAL_VLM_BASE_URL` | URL base de VLM local OpenAI-compatible (ej. `http://host.docker.internal:11434`) | *(vacío = usa RapidOCR)* |
 | `LOCAL_VLM_API_KEY` | Token opcional del VLM local | *(vacío)* |
 | `LOCAL_VLM_MODEL` | Nombre del modelo VLM | *(vacío)* |
+| `GEMINI_API_KEY` | API key de Gemini para leer portadas (se intenta antes que el VLM local) | *(vacío = desactivado)* |
+| `GEMINI_MODEL` | Modelo Gemini (Interactions API) | `gemini-3.8-flash` |
+| `GEMINI_TIMEOUT_SECONDS` | Tiempo máximo de espera de Gemini antes de pasar al siguiente motor | `25` |
 
 ---
 

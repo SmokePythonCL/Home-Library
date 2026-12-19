@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -155,7 +155,18 @@ async def lookup_isbn(
 
     stmt = (
         select(Book)
-        .where((Book.isbn13 == isbn13) | (Book.isbn10 == isbn10))
+        .where(
+            or_(
+                *(
+                    cond
+                    for cond in (
+                        Book.isbn13 == isbn13 if isbn13 else None,
+                        Book.isbn10 == isbn10 if isbn10 else None,
+                    )
+                    if cond is not None
+                )
+            )
+        )
         .options(
             selectinload(Book.copies).selectinload(Copy.location),
             selectinload(Book.copies).selectinload(Copy.loans),
@@ -163,7 +174,7 @@ async def lookup_isbn(
             selectinload(Book.reading_logs),
         )
     )
-    existing = (await db.execute(stmt)).scalar_one_or_none()
+    existing = (await db.execute(stmt.limit(1))).scalars().first()
     if existing is not None:
         return IsbnLookupResponse(
             isbn13=isbn13,
@@ -268,12 +279,15 @@ async def upload_temp_cover_from_url(
 @router.post("/extract-photo", response_model=PhotoExtractResponse)
 async def extract_photo(
     file: UploadFile = File(...),
+    back_file: UploadFile | None = File(default=None),
+    isbn: str | None = Form(default=None),
     _user: User = Depends(get_current_user),
 ) -> PhotoExtractResponse:
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    return await extract_book_from_photo(raw)
+    back_raw = await back_file.read() if back_file is not None else None
+    return await extract_book_from_photo(raw, back_raw or None, (isbn or "").strip() or None)
 
 
 @router.post("", response_model=BookOut, status_code=status.HTTP_201_CREATED)

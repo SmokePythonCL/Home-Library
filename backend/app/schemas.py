@@ -181,7 +181,7 @@ class BookCreate(BaseModel):
     categories: list[str] = Field(default_factory=list)
     cover_url: str | None = None
     cover_path: str | None = None
-    source: Literal["isbn", "ocr", "vlm", "excel", "manual"] = "manual"
+    source: Literal["isbn", "ocr", "vlm", "gemini", "excel", "manual"] = "manual"
     tag_ids: list[int] = Field(default_factory=list)
     auto_tags: bool = True
     # Initial copy options
@@ -258,7 +258,7 @@ class IsbnLookupResponse(BaseModel):
 
 
 class PhotoExtractResponse(BaseModel):
-    engine: Literal["vlm", "rapidocr"]
+    engine: Literal["gemini", "vlm", "rapidocr"]
     extracted: MetadataCandidate
     raw_text: str = ""
     uploaded_cover_path: str | None = None

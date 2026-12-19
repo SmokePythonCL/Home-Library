@@ -123,7 +123,7 @@ export interface IsbnLookupResponse {
 }
 
 export interface PhotoExtractResponse {
-  engine: 'vlm' | 'rapidocr';
+  engine: 'gemini' | 'vlm' | 'rapidocr';
   extracted: MetadataCandidate;
   raw_text: string;
   uploaded_cover_path?: string | null;
@@ -164,7 +164,9 @@ export interface BackupStatus {
 }
 
 export interface VisionStatus {
-  active_engine: 'vlm' | 'rapidocr';
+  active_engine: 'gemini' | 'vlm' | 'rapidocr';
+  gemini_configured?: boolean;
+  gemini_model?: string | null;
   vlm_configured: boolean;
   vlm_model?: string | null;
   rapidocr_available: boolean;

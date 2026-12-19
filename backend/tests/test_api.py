@@ -460,3 +460,114 @@ def test_partial_search_and_global_search(client):
     assert data["loans"][0]["book_id"] == escritura["id"]
 
     assert client.get("/api/search", params={"q": "m"}).json()["books"] == []
+
+
+def _jpeg_bytes() -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (300, 450), color=(200, 180, 150)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def test_gemini_photo_extraction_uses_isbn_hint(client):
+    from app.config import settings
+
+    _setup_admin(client)
+    settings.gemini_api_key = "test-key"
+    model_json = (
+        '{"title": "EL DÍA QUE SE PERDIÓ EL AMOR", "authors": ["Autora Ejemplo"], '
+        '"publisher": "Editorial Austral", "published_year": 2019, "isbn": "9780000000002", '
+        '"language": "ES", "categories": ["Novela", "Romance", "Drama", "Extra"]}'
+    )
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {
+                "steps": [
+                    {"type": "thought", "content": []},
+                    {"type": "model_output", "content": [{"type": "text", "text": model_json}]},
+                ]
+            }
+
+    async def fake_post(self, url, json=None, headers=None):
+        captured["url"] = url
+        captured["body"] = json
+        captured["headers"] = headers
+        return FakeResponse()
+
+    with (
+        patch("httpx.AsyncClient.post", new=fake_post),
+        patch("app.services.vision.lookup_isbn_external", new=AsyncMock(return_value=None)),
+        patch("app.services.vision.search_metadata_by_text", new=AsyncMock(return_value=[])),
+    ):
+        res = client.post(
+            "/api/books/extract-photo",
+            files={
+                "file": ("cover.jpg", _jpeg_bytes(), "image/jpeg"),
+                "back_file": ("back.jpg", _jpeg_bytes(), "image/jpeg"),
+            },
+            data={"isbn": "978-956-12-3456-7"},
+        )
+    settings.gemini_api_key = ""
+
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["engine"] == "gemini"
+    extracted = data["extracted"]
+    assert extracted["title"] == "El Día Que Se Perdió el Amor"
+    # The scanned barcode wins over whatever ISBN the model read
+    assert extracted["isbn13"] == "9789561234567"
+    assert extracted["language"] == "es"
+    assert extracted["categories"] == ["Novela", "Romance", "Drama"]
+    assert captured["url"].endswith("/v1beta/interactions")
+    assert captured["headers"]["x-goog-api-key"] == "test-key"
+    assert "key=" not in captured["url"]
+    images = [p for p in captured["body"]["input"] if p["type"] == "image"]
+    assert len(images) == 2
+    assert "978-956-12-3456-7" in captured["body"]["input"][0]["text"]
+
+
+def test_gemini_failure_falls_back_to_rapidocr(client):
+    from app.config import settings
+
+    _setup_admin(client)
+    settings.gemini_api_key = "test-key"
+
+    class ErrorResponse:
+        status_code = 429
+        text = "quota"
+
+    async def fake_post(self, url, json=None, headers=None):
+        return ErrorResponse()
+
+    with (
+        patch("httpx.AsyncClient.post", new=fake_post),
+        patch("app.services.vision.lookup_isbn_external", new=AsyncMock(return_value=None)),
+        patch("app.services.vision.search_metadata_by_text", new=AsyncMock(return_value=[])),
+    ):
+        res = client.post(
+            "/api/books/extract-photo",
+            files={"file": ("cover.jpg", _jpeg_bytes(), "image/jpeg")},
+            data={"isbn": "9788437604947"},
+        )
+    settings.gemini_api_key = ""
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["engine"] == "rapidocr"
+    assert data["extracted"]["isbn13"] == "9788437604947"
+
+
+def test_isbn_lookup_979_does_not_match_books_without_isbn10(client):
+    _setup_admin(client)
+    for title in ("Sin ISBN A", "Sin ISBN B"):
+        client.post("/api/books", json={"title": title, "source": "manual"})
+
+    with patch("app.routers.books.lookup_isbn_external", new=AsyncMock(return_value=None)):
+        res = client.get("/api/books/lookup/9791099876546")
+    assert res.status_code == 200
+    assert res.json()["exists_locally"] is False
+    assert res.json()["found_external"] is False

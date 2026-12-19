@@ -189,15 +189,19 @@ export function SettingsPage() {
             <p>
               Motor principal activo:{' '}
               <span className="font-semibold uppercase text-[var(--sage)]">
-                {vision.active_engine === 'vlm'
-                  ? `VLM Local (${vision.vlm_model || 'OpenAI-compatible'})`
-                  : 'RapidOCR (ONNX local)'}
+                {vision.active_engine === 'gemini'
+                  ? `Gemini (${vision.gemini_model})`
+                  : vision.active_engine === 'vlm'
+                    ? `VLM Local (${vision.vlm_model || 'OpenAI-compatible'})`
+                    : 'RapidOCR (ONNX local)'}
               </span>
             </p>
             <p className="text-xs text-[var(--ink-muted)]">
-              {vision.vlm_configured
-                ? 'VLM configurado con fallback automático a RapidOCR si no responde.'
-                : 'Para activar un modelo VLM local en tu NPU/GPU en el futuro, define LOCAL_VLM_BASE_URL en .env.'}
+              {vision.gemini_configured
+                ? `Si Gemini falla o no hay conexión, se usa ${vision.vlm_configured ? 'el VLM local y luego ' : ''}RapidOCR sin conexión.`
+                : vision.vlm_configured
+                  ? 'VLM configurado con fallback automático a RapidOCR si no responde. Define GEMINI_API_KEY para usar Gemini primero.'
+                  : 'Define GEMINI_API_KEY (o LOCAL_VLM_BASE_URL para un VLM local) en .env para mejorar la lectura de portadas.'}
             </p>
           </div>
         </section>

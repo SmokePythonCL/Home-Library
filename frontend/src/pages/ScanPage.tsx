@@ -18,9 +18,24 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { ENGINE_LABELS, type VisionEngine } from '../visionEngines';
-import { formatLocationLabel } from '../utils/format';
+import { formatLocationLabel, splitAuthors } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
-import type { Book, LocationItem, MetadataCandidate, TagItem } from '../types';
+import BookAssistant from '../components/BookAssistant';
+import type { AssistField, Book, BookDraft, LocationItem, MetadataCandidate, TagItem } from '../types';
+
+const SCAN_ASSIST_FIELDS: AssistField[] = [
+  'title',
+  'subtitle',
+  'authors',
+  'publisher',
+  'published_year',
+  'page_count',
+  'language',
+  'description',
+  'isbn13',
+  'categories',
+];
+
 
 type Tab = 'isbn' | 'photo' | 'manual';
 type BookSource = 'isbn' | 'ocr' | 'vlm' | 'gemini' | 'manual';
@@ -394,6 +409,32 @@ export function ScanPage() {
     }
   };
 
+  const formDraft: BookDraft = {
+    title,
+    subtitle: subtitle || null,
+    authors: splitAuthors(authorsText),
+    publisher: publisher || null,
+    published_year: publishedYear ? Number(publishedYear) : null,
+    page_count: pageCount ? Number(pageCount) : null,
+    language: language || null,
+    description: description || null,
+    isbn13: isbn13 || null,
+    categories,
+  };
+
+  const applyAssistChanges = (c: Partial<BookDraft>) => {
+    if (c.title !== undefined) setTitle(c.title ?? '');
+    if (c.subtitle !== undefined) setSubtitle(c.subtitle ?? '');
+    if (c.authors !== undefined) setAuthorsText(c.authors.join(', '));
+    if (c.publisher !== undefined) setPublisher(c.publisher ?? '');
+    if (c.published_year !== undefined) setPublishedYear(c.published_year ? String(c.published_year) : '');
+    if (c.page_count !== undefined) setPageCount(c.page_count ? String(c.page_count) : '');
+    if (c.language !== undefined) setLanguage(c.language ?? '');
+    if (c.description !== undefined) setDescription(c.description ?? '');
+    if (c.isbn13 !== undefined) setIsbn13(c.isbn13 ?? '');
+    if (c.categories !== undefined) setCategories(c.categories);
+  };
+
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -403,10 +444,7 @@ export function ScanPage() {
         isbn13: isbn13.trim() || null,
         title: title.trim(),
         subtitle: subtitle.trim() || null,
-        authors: authorsText
-          .split(',')
-          .map((a) => a.trim())
-          .filter(Boolean),
+        authors: splitAuthors(authorsText),
         publisher: publisher.trim() || null,
         published_year: publishedYear ? Number(publishedYear) : null,
         page_count: pageCount ? Number(pageCount) : null,
@@ -1091,6 +1129,13 @@ export function ScanPage() {
               </div>
             </div>
           )}
+
+          <BookAssistant
+            draft={formDraft}
+            fields={SCAN_ASSIST_FIELDS}
+            coverPath={coverPath || null}
+            onApply={applyAssistChanges}
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="sm:col-span-2">

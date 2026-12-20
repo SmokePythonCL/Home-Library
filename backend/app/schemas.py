@@ -263,3 +263,62 @@ class PhotoExtractResponse(BaseModel):
     raw_text: str = ""
     uploaded_cover_path: str | None = None
     suggestions: list[MetadataCandidate] = Field(default_factory=list)
+
+
+ASSIST_FIELDS = (
+    "title",
+    "subtitle",
+    "authors",
+    "publisher",
+    "published_year",
+    "page_count",
+    "language",
+    "description",
+    "isbn13",
+    "categories",
+)
+AssistField = Literal[
+    "title",
+    "subtitle",
+    "authors",
+    "publisher",
+    "published_year",
+    "page_count",
+    "language",
+    "description",
+    "isbn13",
+    "categories",
+]
+
+
+class BookDraft(BaseModel):
+    """Book fields as currently shown in an edit form (unsaved)."""
+
+    title: str | None = Field(default=None, max_length=500)
+    subtitle: str | None = Field(default=None, max_length=500)
+    authors: list[str] = Field(default_factory=list, max_length=20)
+    publisher: str | None = Field(default=None, max_length=300)
+    published_year: int | None = None
+    page_count: int | None = None
+    language: str | None = Field(default=None, max_length=10)
+    description: str | None = Field(default=None, max_length=5000)
+    isbn13: str | None = Field(default=None, max_length=20)
+    categories: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AssistMessage(BaseModel):
+    role: Literal["user", "model"]
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class BookAssistRequest(BaseModel):
+    draft: BookDraft
+    messages: list[AssistMessage] = Field(min_length=1, max_length=20)
+    cover_path: str | None = Field(default=None, max_length=200)
+    fields: list[AssistField] = Field(default_factory=lambda: list(ASSIST_FIELDS))
+
+
+class BookAssistResponse(BaseModel):
+    reply: str
+    # Only the fields the model proposes to change; the client applies them on confirmation.
+    changes: dict[str, str | int | list[str] | None] = Field(default_factory=dict)

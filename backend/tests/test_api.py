@@ -582,3 +582,84 @@ def test_update_book_returns_fresh_tags(client):
     book = client.post("/api/books", json={"title": "X", "tag_ids": [t1["id"]], "source": "manual"}).json()
     res = client.patch(f"/api/books/{book['id']}", json={"tag_ids": [t2["id"]]})
     assert [t["name"] for t in res.json()["tags"]] == ["Dos"]
+
+
+def _fake_gemini(model_json: str, captured: dict):
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"steps": [{"type": "model_output", "content": [{"type": "text", "text": model_json}]}]}
+
+    async def fake_post(self, url, json=None, headers=None):
+        captured["body"] = json
+        return FakeResponse()
+
+    return fake_post
+
+
+def test_book_assist_proposes_sanitized_changes(client, monkeypatch):
+    from app.config import settings
+    from app.services.metadata import save_cover_bytes
+
+    _setup_admin(client)
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    cover_path = save_cover_bytes(_jpeg_bytes())
+    model_json = (
+        '{"reply": "Corrijo el autor y agrego el año.", "changes": {'
+        '"authors": ["Gabriel García Márquez"], "published_year": 1967, '
+        '"title": "Cien años de soledad", "page_count": 99999, "publisher": "No pedido", '
+        '"isbn13": "978-84-376-0494-7"}}'
+    )
+    captured: dict = {}
+    with patch("httpx.AsyncClient.post", new=_fake_gemini(model_json, captured)):
+        res = client.post(
+            "/api/books/assist",
+            json={
+                "draft": {"title": "Cien años de soledad", "authors": ["G. Marquez"]},
+                "messages": [
+                    {"role": "user", "text": "El autor está mal escrito"},
+                    {"role": "model", "text": "¿Cuál es el nombre correcto?"},
+                    {"role": "user", "text": "García Márquez, y ponle el año"},
+                ],
+                "cover_path": cover_path,
+                "fields": ["title", "authors", "published_year", "page_count", "isbn13"],
+            },
+        )
+
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["reply"] == "Corrijo el autor y agrego el año."
+    # Unchanged title, out-of-range page count and non-editable publisher are dropped
+    assert data["changes"] == {
+        "authors": ["Gabriel García Márquez"],
+        "published_year": 1967,
+        "isbn13": "9788437604947",
+    }
+    parts = captured["body"]["input"]
+    assert any(p["type"] == "image" for p in parts)
+    transcript = parts[1]["text"]
+    assert "García Márquez, y ponle el año" in transcript
+    assert "publisher" not in transcript.split("Conversación:")[0]
+
+
+def test_book_assist_rejects_bad_requests(client, monkeypatch):
+    from app.config import settings
+
+    _setup_admin(client)
+    body = {"draft": {"title": "X"}, "messages": [{"role": "user", "text": "hola"}]}
+
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    assert client.post("/api/books/assist", json=body).status_code == 503
+
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    last_from_model = {**body, "messages": [{"role": "model", "text": "hola"}]}
+    assert client.post("/api/books/assist", json=last_from_model).status_code == 400
+
+    captured: dict = {}
+    traversal = {**body, "cover_path": "/covers/../../etc/passwd"}
+    with patch("httpx.AsyncClient.post", new=_fake_gemini("no es json", captured)):
+        res = client.post("/api/books/assist", json=traversal)
+    assert res.status_code == 502
+    assert not any(p["type"] == "image" for p in captured["body"]["input"])

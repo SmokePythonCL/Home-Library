@@ -7,6 +7,8 @@ from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, BookTag, Copy, Location, Tag, User
 from app.schemas import (
+    BookAssistRequest,
+    BookAssistResponse,
     BookCreate,
     BookOut,
     BookUpdate,
@@ -26,6 +28,9 @@ from app.services.metadata import (
     search_metadata_by_text,
 )
 from app.services.catalog import BookFilters, query_books
+from app.services.book_assist import AssistUnavailable, assist_book
+from app.services.gemini import is_gemini_configured
+from app.services.oauth import rate_limiter
 from app.services.vision import extract_book_from_photo
 
 router = APIRouter(prefix="/api/books", tags=["books"])
@@ -246,6 +251,33 @@ async def extract_photo(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
     back_raw = await back_file.read() if back_file is not None else None
     return await extract_book_from_photo(raw, back_raw or None, (isbn or "").strip() or None)
+
+
+@router.post("/assist", response_model=BookAssistResponse)
+async def assist(
+    payload: BookAssistRequest,
+    current_user: User = Depends(get_current_user),
+) -> BookAssistResponse:
+    """Chat with Gemini about the record being edited; returns proposed changes, saves nothing."""
+    if not is_gemini_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Configura GEMINI_API_KEY para usar el asistente",
+        )
+    if not rate_limiter.allow(f"assist:{current_user.id}", limit=20, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados mensajes; espera un minuto",
+        )
+    try:
+        return await assist_book(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except AssistUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Gemini no respondió; intenta de nuevo",
+        ) from exc
 
 
 @router.post("", response_model=BookOut, status_code=status.HTTP_201_CREATED)

@@ -15,6 +15,7 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Si el ISBN no se encuentra, el botón **Completar con foto** abre la cámara y conserva el ISBN escaneado como pista; también disponible en el modo ráfaga.
   - Motores en cascada: **Gemini** (`GEMINI_API_KEY`, portada + contraportada opcional, salida JSON con esquema) → **VLM local** OpenAI-compatible (`LOCAL_VLM_BASE_URL`) → **RapidOCR** 100% local sin conexión.
   - El resultado rellena el formulario para revisarlo; nunca se guarda automáticamente.
+  - **Ajustar con Gemini**: en el formulario de alta y en "Editar libro", un chat con Gemini propone cambios a la ficha (autores, año, sinopsis, etc.) que solo se aplican si los marcas; nada se guarda hasta pulsar Guardar. Usa la portada guardada como contexto.
 - **Importación y exportación Excel / CSV / JSON**:
   - Asistente de 3 pasos para `.xlsx` y `.csv` con vista previa, mapeo automático de columnas (ES/EN), deduplicación, creación automática de estanterías/etiquetas y enriquecimiento opcional por ISBN.
   - Exportación completa del catálogo a `.xlsx`, `.csv` o `.json`.

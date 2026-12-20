@@ -210,3 +210,38 @@ export interface GlobalSearchResponse {
     book_title: string;
   }[];
 }
+
+export type AssistField =
+  | 'title'
+  | 'subtitle'
+  | 'authors'
+  | 'publisher'
+  | 'published_year'
+  | 'page_count'
+  | 'language'
+  | 'description'
+  | 'isbn13'
+  | 'categories';
+
+export interface BookDraft {
+  title?: string | null;
+  subtitle?: string | null;
+  authors?: string[];
+  publisher?: string | null;
+  published_year?: number | null;
+  page_count?: number | null;
+  language?: string | null;
+  description?: string | null;
+  isbn13?: string | null;
+  categories?: string[];
+}
+
+export interface AssistMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface BookAssistResponse {
+  reply: string;
+  changes: Partial<BookDraft>;
+}

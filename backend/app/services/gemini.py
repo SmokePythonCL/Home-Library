@@ -49,7 +49,7 @@ def is_gemini_configured() -> bool:
     return bool(settings.gemini_api_key.strip())
 
 
-def _jpeg_b64(img: Image.Image) -> str:
+def jpeg_b64(img: Image.Image) -> str:
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=85)
     return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -136,12 +136,24 @@ async def run_gemini(
 
     content: list[dict[str, str]] = [{"type": "text", "text": prompt}]
     for img in images[:2]:
-        content.append({"type": "image", "data": _jpeg_b64(img), "mime_type": "image/jpeg"})
+        content.append({"type": "image", "data": jpeg_b64(img), "mime_type": "image/jpeg"})
 
+    text = await interact(content, _SCHEMA)
+    if text is None:
+        return None
+    try:
+        return parse_gemini_json(text, isbn_hint), text
+    except ValueError as exc:
+        logger.warning("Gemini devolvió JSON inválido: %s", type(exc).__name__)
+        return None
+
+
+async def interact(content: list[dict[str, str]], schema: dict[str, Any]) -> str | None:
+    """Run one stateless interaction with a JSON schema; return the model text or None."""
     body = {
         "model": settings.gemini_model,
         "input": content,
-        "response_format": {"type": "text", "mime_type": "application/json", "schema": _SCHEMA},
+        "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
         "generation_config": {"thinking_level": "low"},
     }
     headers = {
@@ -149,7 +161,6 @@ async def run_gemini(
         "Api-Revision": API_REVISION,
         "Content-Type": "application/json",
     }
-
     try:
         async with httpx.AsyncClient(timeout=settings.gemini_timeout_seconds) as client:
             resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
@@ -158,11 +169,10 @@ async def run_gemini(
             logger.warning("Gemini respondió %s: %s", resp.status_code, resp.text[:300])
             return None
         payload = resp.json()
-        text = _output_text(payload) if isinstance(payload, dict) else None
-        if not text:
-            logger.warning("Gemini no devolvió texto")
-            return None
-        return parse_gemini_json(text, isbn_hint), text
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Falló la extracción con Gemini: %s", type(exc).__name__)
+        logger.warning("Falló la llamada a Gemini: %s", type(exc).__name__)
         return None
+    text = _output_text(payload) if isinstance(payload, dict) else None
+    if not text:
+        logger.warning("Gemini no devolvió texto")
+    return text

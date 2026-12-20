@@ -15,6 +15,10 @@ import type {
   TagItem,
   User,
   VisionStatus,
+  AssistField,
+  AssistMessage,
+  BookAssistResponse,
+  BookDraft,
 } from './types';
 
 export class ApiError extends Error {
@@ -229,6 +233,16 @@ export const api = {
   // Stats & System
   stats: () => request<StatsResponse>('/api/stats'),
   visionStatus: () => request<VisionStatus>('/api/system/vision-status'),
+  assistBook: (body: {
+    draft: BookDraft;
+    messages: AssistMessage[];
+    cover_path?: string | null;
+    fields: AssistField[];
+  }) =>
+    request<BookAssistResponse>('/api/books/assist', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   backupStatus: () => request<BackupStatus>('/api/system/backup/status'),
   runBackup: () => request<BackupStatus>('/api/system/backup/run', { method: 'POST' }),
 };

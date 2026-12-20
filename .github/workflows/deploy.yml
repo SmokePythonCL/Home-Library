@@ -96,16 +96,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Tag from the checked-out merge commit, not the PR event's ref
+      - name: Resolve deployed commit
+        id: rev
+        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          # Tag from the checked-out merge commit, not the PR event's ref
-          context: git
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest
-            type=sha,prefix=sha-
+            type=raw,value=sha-${{ steps.rev.outputs.short }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6

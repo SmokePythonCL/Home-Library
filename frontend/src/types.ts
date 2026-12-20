@@ -123,7 +123,7 @@ export interface IsbnLookupResponse {
 }
 
 export interface PhotoExtractResponse {
-  engine: 'vlm' | 'rapidocr';
+  engine: 'gemini' | 'vlm' | 'rapidocr';
   extracted: MetadataCandidate;
   raw_text: string;
   uploaded_cover_path?: string | null;
@@ -164,8 +164,84 @@ export interface BackupStatus {
 }
 
 export interface VisionStatus {
-  active_engine: 'vlm' | 'rapidocr';
+  active_engine: 'gemini' | 'vlm' | 'rapidocr';
+  gemini_configured: boolean;
+  gemini_model?: string | null;
   vlm_configured: boolean;
   vlm_model?: string | null;
   rapidocr_available: boolean;
+}
+
+export interface OAuthRequestInfo {
+  client_name: string;
+  redirect_host: string;
+  redirect_is_loopback: boolean;
+  scope: string;
+}
+
+export interface McpConnection {
+  id: number;
+  client_name: string;
+  user_name: string;
+  is_mine: boolean;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface GlobalSearchResponse {
+  books_total: number;
+  books: {
+    id: number;
+    title: string;
+    subtitle: string | null;
+    authors: string[];
+    published_year: number | null;
+    cover_path: string | null;
+    locations: string[];
+  }[];
+  authors: { name: string; book_count: number }[];
+  locations: { id: number; name: string; room: string | null; book_count: number }[];
+  tags: { id: number; name: string; color: string; book_count: number }[];
+  loans: {
+    id: number;
+    borrower_name: string;
+    due_date: string | null;
+    book_id: number;
+    book_title: string;
+  }[];
+}
+
+export type AssistField =
+  | 'title'
+  | 'subtitle'
+  | 'authors'
+  | 'publisher'
+  | 'published_year'
+  | 'page_count'
+  | 'language'
+  | 'description'
+  | 'isbn13'
+  | 'categories';
+
+export interface BookDraft {
+  title?: string | null;
+  subtitle?: string | null;
+  authors?: string[];
+  publisher?: string | null;
+  published_year?: number | null;
+  page_count?: number | null;
+  language?: string | null;
+  description?: string | null;
+  isbn13?: string | null;
+  categories?: string[];
+}
+
+export interface AssistMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface BookAssistResponse {
+  reply: string;
+  changes: Partial<BookDraft>;
 }

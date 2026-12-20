@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const apiTarget = process.env.API_PROXY_TARGET || 'http://localhost:8000';
+
 export default defineConfig({
   plugins: [
     react(),
@@ -16,15 +18,16 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        navigateFallbackDenylist: [/^\/api\//, /^\/covers\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/covers\//, /^\/\.well-known\//],
       },
     }),
   ],
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8000',
-      '/covers': 'http://localhost:8000',
+      '/api': apiTarget,
+      '/covers': apiTarget,
+      '/.well-known': apiTarget,
     },
   },
 });

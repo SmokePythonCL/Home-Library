@@ -194,3 +194,69 @@ class Loan(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     copy: Mapped["Copy"] = relationship(back_populates="loans")
+
+
+class OAuthClient(Base):
+    """Dynamically registered OAuth 2.1 client (RFC 7591) for the MCP endpoint."""
+
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    client_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    redirect_uris_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    client_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(40), nullable=False, default="none")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    @property
+    def redirect_uris(self) -> list[str]:
+        try:
+            data = json.loads(self.redirect_uris_json or "[]")
+            return [str(u) for u in data] if isinstance(data, list) else []
+        except Exception:
+            return []
+
+
+class OAuthCode(Base):
+    __tablename__ = "oauth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    scope: Mapped[str] = mapped_column(String(160), nullable=False, default="mcp")
+    resource: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class OAuthToken(Base):
+    """Opaque access/refresh token pair; only SHA-256 hashes are stored."""
+
+    __tablename__ = "oauth_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    access_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # Last rotated-out refresh token: presenting it again means the chain leaked -> revoke.
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Code that minted this token, so a replayed code revokes what it issued.
+    auth_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    scope: Mapped[str] = mapped_column(String(160), nullable=False, default="mcp")
+    resource: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    refresh_expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    client: Mapped["OAuthClient"] = relationship()

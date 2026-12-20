@@ -10,7 +10,8 @@ from app.config import settings
 from app.database import get_db
 from app.models import Book, Copy, Loan, Location, ReadingLog, User
 from app.services.backup import get_backup_path, get_backup_status, run_backup_now
-from app.services.vision import is_vlm_configured
+from app.services.gemini import is_gemini_configured
+from app.services.vision import active_engine, is_vlm_configured
 
 router = APIRouter(prefix="/api", tags=["stats"])
 
@@ -23,8 +24,11 @@ async def health() -> dict[str, str]:
 @router.get("/system/vision-status")
 async def vision_status(_user: User = Depends(get_current_user)) -> dict:
     vlm_active = is_vlm_configured()
+    gemini_active = is_gemini_configured()
     return {
-        "active_engine": "vlm" if vlm_active else "rapidocr",
+        "active_engine": active_engine(),
+        "gemini_configured": gemini_active,
+        "gemini_model": settings.gemini_model if gemini_active else None,
         "vlm_configured": vlm_active,
         "vlm_model": settings.local_vlm_model if vlm_active else None,
         "rapidocr_available": True,

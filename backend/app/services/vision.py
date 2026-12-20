@@ -9,6 +9,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from app.config import settings
+from app.text import smart_title_case
+from app.services.gemini import is_gemini_configured, run_gemini
 from app.schemas import MetadataCandidate, PhotoExtractResponse
 from app.services.metadata import (
     lookup_isbn_external,
@@ -53,29 +55,6 @@ def _extract_isbn_from_text(text: str) -> tuple[str | None, str | None]:
         if isbn13 or isbn10:
             return isbn13, isbn10
     return None, None
-
-
-_LOWER_WORDS = {
-    "a", "al", "con", "de", "del", "e", "el", "en", "la", "las", "los",
-    "o", "para", "por", "sin", "sobre", "u", "un", "una", "unas", "unos", "y",
-    "and", "for", "in", "of", "on", "the", "to",
-}
-
-
-def _smart_title_case(text: str | None) -> str | None:
-    if not text:
-        return None
-    words = text.strip().split()
-    if not words:
-        return None
-    out: list[str] = []
-    for i, w in enumerate(words):
-        low = w.lower()
-        if i > 0 and low in _LOWER_WORDS:
-            out.append(low)
-        else:
-            out.append(low[:1].upper() + low[1:])
-    return " ".join(out)
 
 
 def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]]) -> tuple[MetadataCandidate, str]:
@@ -157,9 +136,9 @@ def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]
         MetadataCandidate(
             isbn13=isbn13,
             isbn10=isbn10,
-            title=_smart_title_case(title) if title else None,
-            authors=[a for a in (_smart_title_case(x) for x in authors) if a],
-            publisher=_smart_title_case(publisher) if publisher else None,
+            title=smart_title_case(title) if title else None,
+            authors=[a for a in (smart_title_case(x) for x in authors) if a],
+            publisher=smart_title_case(publisher) if publisher else None,
             published_year=published_year,
             providers=["rapidocr"],
         ),
@@ -248,20 +227,63 @@ async def run_vlm(raw_bytes: bytes) -> tuple[MetadataCandidate, str] | None:
         return None
 
 
-async def extract_book_from_photo(raw_bytes: bytes) -> PhotoExtractResponse:
+async def _run_gemini_engine(
+    raw_bytes: bytes, back_bytes: bytes | None, isbn_hint: str | None
+) -> tuple[MetadataCandidate, str] | None:
+    images = [_prepare_image(raw_bytes, max_dim=1280)]
+    if back_bytes:
+        try:
+            images.append(_prepare_image(back_bytes, max_dim=1280))
+        except (OSError, ValueError):
+            pass  # an unreadable back cover should not cost the front cover reading
+    return await run_gemini(images, isbn_hint)
+
+
+async def _run_vlm_engine(raw_bytes: bytes, _back: bytes | None, _hint: str | None):
+    return await run_vlm(raw_bytes)
+
+
+async def _run_rapidocr_engine(raw_bytes: bytes, _back: bytes | None, _hint: str | None):
+    return run_rapidocr(raw_bytes)
+
+
+# Tried in order; the first configured engine that returns a result wins. RapidOCR always works offline.
+ENGINES = (
+    ("gemini", is_gemini_configured, _run_gemini_engine),
+    ("vlm", is_vlm_configured, _run_vlm_engine),
+    ("rapidocr", lambda: True, _run_rapidocr_engine),
+)
+
+
+def active_engine() -> str:
+    return next(name for name, configured, _ in ENGINES if configured())
+
+
+async def extract_book_from_photo(
+    raw_bytes: bytes,
+    back_bytes: bytes | None = None,
+    isbn_hint: str | None = None,
+) -> PhotoExtractResponse:
+    """Extract metadata from a cover photo: Gemini -> local VLM -> RapidOCR (offline)."""
     uploaded_cover_path = save_cover_bytes(raw_bytes)
 
+    result: tuple[MetadataCandidate, str] | None = None
     engine_used = "rapidocr"
-    vlm_res = await run_vlm(raw_bytes)
-    if vlm_res is not None:
-        extracted, raw_text = vlm_res
-        engine_used = "vlm"
-    else:
-        extracted, raw_text = run_rapidocr(raw_bytes)
+    for engine_used, configured, run in ENGINES:
+        if configured():
+            result = await run(raw_bytes, back_bytes, isbn_hint)
+            if result is not None:
+                break
+    assert result is not None  # RapidOCR always returns a result
+    extracted, raw_text = result
+
+    hint13, hint10 = normalize_isbn(isbn_hint)
+    if (hint13 or hint10) and not (extracted.isbn13 or extracted.isbn10):
+        extracted.isbn13, extracted.isbn10 = hint13, hint10
 
     suggestions: list[MetadataCandidate] = []
     if extracted.isbn13:
-        ext = await lookup_isbn_external(extracted.isbn13)
+        ext = await lookup_isbn_external(extracted.isbn13, extracted.isbn10)
         if ext:
             suggestions.append(ext)
     if not suggestions and (extracted.title or extracted.authors):

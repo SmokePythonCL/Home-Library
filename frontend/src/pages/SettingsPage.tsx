@@ -15,6 +15,8 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api';
+import { engineDescription } from '../visionEngines';
+import { McpConnectionsSection } from '../components/McpConnectionsSection';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { BackupStatus, User, VisionStatus } from '../types';
@@ -189,19 +191,21 @@ export function SettingsPage() {
             <p>
               Motor principal activo:{' '}
               <span className="font-semibold uppercase text-[var(--sage)]">
-                {vision.active_engine === 'vlm'
-                  ? `VLM Local (${vision.vlm_model || 'OpenAI-compatible'})`
-                  : 'RapidOCR (ONNX local)'}
+                {engineDescription(vision)}
               </span>
             </p>
             <p className="text-xs text-[var(--ink-muted)]">
-              {vision.vlm_configured
-                ? 'VLM configurado con fallback automático a RapidOCR si no responde.'
-                : 'Para activar un modelo VLM local en tu NPU/GPU en el futuro, define LOCAL_VLM_BASE_URL en .env.'}
+              {vision.gemini_configured
+                ? `Si Gemini falla o no hay conexión, se usa ${vision.vlm_configured ? 'el VLM local y luego ' : ''}RapidOCR sin conexión.`
+                : vision.vlm_configured
+                  ? 'VLM configurado con fallback automático a RapidOCR si no responde. Define GEMINI_API_KEY para usar Gemini primero.'
+                  : 'Define GEMINI_API_KEY (o LOCAL_VLM_BASE_URL para un VLM local) en .env para mejorar la lectura de portadas.'}
             </p>
           </div>
         </section>
       )}
+
+      <McpConnectionsSection />
 
       {/* Admin: Weekly Backup */}
       {user?.role === 'admin' && backup && (

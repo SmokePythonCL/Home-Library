@@ -1,14 +1,14 @@
-import re
-
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select, text
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Book, BookTag, Copy, Loan, Location, ReadingLog, Tag, User
+from app.models import Book, BookTag, Copy, Location, Tag, User
 from app.schemas import (
+    BookAssistRequest,
+    BookAssistResponse,
     BookCreate,
     BookOut,
     BookUpdate,
@@ -27,16 +27,13 @@ from app.services.metadata import (
     save_cover_bytes,
     search_metadata_by_text,
 )
+from app.services.catalog import BookFilters, query_books
+from app.services.book_assist import AssistUnavailable, assist_book
+from app.services.gemini import is_gemini_configured
+from app.services.oauth import rate_limiter
 from app.services.vision import extract_book_from_photo
 
 router = APIRouter(prefix="/api/books", tags=["books"])
-
-
-def _build_fts_query(raw: str) -> str | None:
-    tokens = re.findall(r"[\w]+", raw.strip(), flags=re.UNICODE)
-    if not tokens:
-        return None
-    return " ".join(f'"{t}"*' for t in tokens)
 
 
 @router.get("", response_model=dict)
@@ -55,67 +52,20 @@ async def list_books(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    stmt = select(Book).options(
-        selectinload(Book.copies).selectinload(Copy.location),
-        selectinload(Book.copies).selectinload(Copy.loans),
-        selectinload(Book.book_tags).selectinload(BookTag.tag),
-        selectinload(Book.reading_logs),
+    filters = BookFilters(
+        q=q,
+        location_id=location_id,
+        tag_id=tag_id,
+        reading_status=reading_status,
+        loaned_only=loaned_only,
+        without_cover=without_cover,
+        sort=sort,  # type: ignore[arg-type]
+        language=language,
+        author=author,
+        limit=limit,
+        offset=offset,
     )
-
-    if q and q.strip():
-        fts_expr = _build_fts_query(q)
-        if fts_expr:
-            fts_rows = await db.execute(
-                text("SELECT rowid FROM books_fts WHERE books_fts MATCH :q ORDER BY rank"),
-                {"q": fts_expr},
-            )
-            matched_ids = [row[0] for row in fts_rows.fetchall()]
-            if not matched_ids:
-                return {"items": [], "total": 0}
-            stmt = stmt.where(Book.id.in_(matched_ids))
-
-    if location_id is not None:
-        stmt = stmt.where(Book.copies.any(Copy.location_id == location_id))
-
-    if tag_id is not None:
-        stmt = stmt.where(Book.book_tags.any(BookTag.tag_id == tag_id))
-
-    if reading_status:
-        stmt = stmt.where(
-            Book.reading_logs.any(
-                (ReadingLog.user_id == current_user.id) & (ReadingLog.status == reading_status)
-            )
-        )
-
-    if loaned_only:
-        stmt = stmt.where(
-            Book.copies.any(Copy.loans.any(Loan.returned_at.is_(None)))
-        )
-
-    if without_cover:
-        stmt = stmt.where(Book.cover_path.is_(None) | (Book.cover_path == ""))
-
-    if language:
-        stmt = stmt.where(Book.language == language.strip().lower())
-
-    if author:
-        stmt = stmt.where(Book.authors_json.ilike(f"%{author.strip()}%"))
-
-    # Total count with same filters
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = await db.scalar(count_stmt) or 0
-
-    if sort == "title_asc":
-        stmt = stmt.order_by(Book.title.asc(), Book.id.desc())
-    elif sort == "author_asc":
-        stmt = stmt.order_by(Book.authors_json.asc(), Book.title.asc())
-    elif sort == "year_desc":
-        stmt = stmt.order_by(Book.published_year.desc().nulls_last(), Book.title.asc())
-    else:
-        stmt = stmt.order_by(Book.created_at.desc(), Book.id.desc())
-
-    stmt = stmt.limit(limit).offset(offset)
-    books = (await db.execute(stmt)).scalars().all()
+    books, total = await query_books(db, current_user.id, filters)
     return {
         "items": [serialize_book(b, current_user.id) for b in books],
         "total": total,
@@ -168,7 +118,18 @@ async def lookup_isbn(
 
     stmt = (
         select(Book)
-        .where((Book.isbn13 == isbn13) | (Book.isbn10 == isbn10))
+        .where(
+            or_(
+                *(
+                    cond
+                    for cond in (
+                        Book.isbn13 == isbn13 if isbn13 else None,
+                        Book.isbn10 == isbn10 if isbn10 else None,
+                    )
+                    if cond is not None
+                )
+            )
+        )
         .options(
             selectinload(Book.copies).selectinload(Copy.location),
             selectinload(Book.copies).selectinload(Copy.loans),
@@ -176,7 +137,7 @@ async def lookup_isbn(
             selectinload(Book.reading_logs),
         )
     )
-    existing = (await db.execute(stmt)).scalar_one_or_none()
+    existing = (await db.execute(stmt.limit(1))).scalars().first()
     if existing is not None:
         return IsbnLookupResponse(
             isbn13=isbn13,
@@ -281,12 +242,42 @@ async def upload_temp_cover_from_url(
 @router.post("/extract-photo", response_model=PhotoExtractResponse)
 async def extract_photo(
     file: UploadFile = File(...),
+    back_file: UploadFile | None = File(default=None),
+    isbn: str | None = Form(default=None),
     _user: User = Depends(get_current_user),
 ) -> PhotoExtractResponse:
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    return await extract_book_from_photo(raw)
+    back_raw = await back_file.read() if back_file is not None else None
+    return await extract_book_from_photo(raw, back_raw or None, (isbn or "").strip() or None)
+
+
+@router.post("/assist", response_model=BookAssistResponse)
+async def assist(
+    payload: BookAssistRequest,
+    current_user: User = Depends(get_current_user),
+) -> BookAssistResponse:
+    """Chat with Gemini about the record being edited; returns proposed changes, saves nothing."""
+    if not is_gemini_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Configura GEMINI_API_KEY para usar el asistente",
+        )
+    if not rate_limiter.allow(f"assist:{current_user.id}", limit=20, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados mensajes; espera un minuto",
+        )
+    try:
+        return await assist_book(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except AssistUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Gemini no respondió; intenta de nuevo",
+        ) from exc
 
 
 @router.post("", response_model=BookOut, status_code=status.HTTP_201_CREATED)
@@ -551,7 +542,8 @@ async def update_copy(
         copy.notes = payload.notes
 
     await db.commit()
-    copy = (await db.execute(stmt)).scalar_one()
+    # populate_existing reloads relationships cached on the identity map (e.g. the old location).
+    copy = (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one()
     active_loan = next((l for l in copy.loans if l.returned_at is None), None)
     return CopyOut(
         id=copy.id,

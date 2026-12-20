@@ -2,6 +2,9 @@ import type {
   BackupStatus,
   Book,
   CopyItem,
+  GlobalSearchResponse,
+  McpConnection,
+  OAuthRequestInfo,
   IsbnLookupResponse,
   LoanItem,
   LocationItem,
@@ -12,6 +15,10 @@ import type {
   TagItem,
   User,
   VisionStatus,
+  AssistField,
+  AssistMessage,
+  BookAssistResponse,
+  BookDraft,
 } from './types';
 
 export class ApiError extends Error {
@@ -90,7 +97,21 @@ export const api = {
     const qs = sp.toString();
     return request<{ items: Book[]; total: number }>(`/api/books${qs ? `?${qs}` : ''}`);
   },
+  globalSearch: (q: string, signal?: AbortSignal) =>
+    request<GlobalSearchResponse>(`/api/search?q=${encodeURIComponent(q)}&limit=6`, { signal }),
   getBook: (id: number) => request<Book>(`/api/books/${id}`),
+  validateOAuthRequest: (params: Record<string, string>) =>
+    request<OAuthRequestInfo>(
+      `/api/oauth/authorize/validate?${new URLSearchParams(params).toString()}`
+    ),
+  authorizeOAuth: (body: Record<string, string | null>) =>
+    request<{ redirect_to: string }>('/api/oauth/authorize', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listMcpConnections: () => request<McpConnection[]>('/api/oauth/connections'),
+  revokeMcpConnection: (id: number) =>
+    request<void>(`/api/oauth/connections/${id}`, { method: 'DELETE' }),
   createBook: (body: Record<string, unknown>) =>
     request<Book>('/api/books', { method: 'POST', body: JSON.stringify(body) }),
   updateBook: (id: number, body: Record<string, unknown>) =>
@@ -113,9 +134,11 @@ export const api = {
     request<{ title?: string; authors: string[]; cover_url: string }[]>(
       `/api/books/search-covers?q=${encodeURIComponent(q)}`
     ),
-  extractPhoto: (file: File) => {
+  extractPhoto: (file: File, opts: { backFile?: File | null; isbn?: string | null } = {}) => {
     const fd = new FormData();
     fd.append('file', file);
+    if (opts.backFile) fd.append('back_file', opts.backFile);
+    if (opts.isbn) fd.append('isbn', opts.isbn);
     return request<PhotoExtractResponse>('/api/books/extract-photo', { method: 'POST', body: fd });
   },
   uploadTempCover: (file: File) => {
@@ -210,6 +233,16 @@ export const api = {
   // Stats & System
   stats: () => request<StatsResponse>('/api/stats'),
   visionStatus: () => request<VisionStatus>('/api/system/vision-status'),
+  assistBook: (body: {
+    draft: BookDraft;
+    messages: AssistMessage[];
+    cover_path?: string | null;
+    fields: AssistField[];
+  }) =>
+    request<BookAssistResponse>('/api/books/assist', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   backupStatus: () => request<BackupStatus>('/api/system/backup/status'),
   runBackup: () => request<BackupStatus>('/api/system/backup/run', { method: 'POST' }),
 };

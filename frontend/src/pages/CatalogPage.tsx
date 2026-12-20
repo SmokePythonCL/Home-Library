@@ -23,6 +23,7 @@ export function CatalogPage() {
   const [searchParams] = useSearchParams();
   const initialLoc = searchParams.get('location_id') || '';
   const initialTag = searchParams.get('tag_id') || '';
+  const initialQ = searchParams.get('q') || '';
 
   const [books, setBooks] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
@@ -30,8 +31,8 @@ export function CatalogPage() {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
 
-  const [q, setQ] = useState('');
-  const [debouncedQ, setDebouncedQ] = useState('');
+  const [q, setQ] = useState(initialQ);
+  const [debouncedQ, setDebouncedQ] = useState(initialQ);
   const [locationId, setLocationId] = useState<string>(initialLoc);
   const [tagId, setTagId] = useState<string>(initialTag);
   const [readingStatus, setReadingStatus] = useState<string>('');
@@ -49,6 +50,19 @@ export function CatalogPage() {
   const [bulkTagId, setBulkTagId] = useState<string>('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const PAGE_SIZE = 60;
+
+  // Global search navigates here with ?q= / ?location_id= / ?tag_id= while the page may already be mounted.
+  const paramsKey = searchParams.toString();
+  useEffect(() => {
+    const nextQ = searchParams.get('q') || '';
+    const nextLoc = searchParams.get('location_id') || '';
+    const nextTag = searchParams.get('tag_id') || '';
+    setQ(nextQ);
+    setDebouncedQ(nextQ);
+    setLocationId(nextLoc);
+    setTagId(nextTag);
+    if (nextLoc || nextTag) setFiltersOpen(true);
+  }, [paramsKey]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 220);

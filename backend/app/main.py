@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,13 +9,32 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, books, import_export, loans, locations, reading, stats, tags
+from app.routers import (
+    auth,
+    books,
+    import_export,
+    loans,
+    locations,
+    mcp,
+    oauth,
+    reading,
+    search,
+    stats,
+    tags,
+)
 from app.services.backup import weekly_backup_loop
+
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_dirs()
+    if not settings.public_url.strip():
+        logger.warning(
+            "PUBLIC_URL no está definido: el issuer OAuth del MCP se deduce de los headers Host/X-Forwarded-Host"
+        )
     await init_db()
     backup_task = asyncio.create_task(weekly_backup_loop())
     try:
@@ -38,6 +58,9 @@ app.include_router(reading.router)
 app.include_router(loans.router)
 app.include_router(import_export.router)
 app.include_router(stats.router)
+app.include_router(search.router)
+app.include_router(oauth.router)
+app.include_router(mcp.router)
 
 # Serve cached local book covers
 settings.ensure_dirs()
@@ -53,18 +76,23 @@ if static_root.exists() and (static_root / "index.html").exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
-        if full_path.startswith("api/") or full_path.startswith("covers/"):
+        if full_path.startswith(("api/", "covers/", ".well-known/")):
             raise HTTPException(status_code=404, detail="Not found")
         candidate = static_root / full_path
         no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}
+        # The SPA hosts the OAuth consent page: never let other sites frame it (clickjacking).
+        spa_headers = {
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "X-Frame-Options": "DENY",
+        }
         if full_path and candidate.is_file():
-            headers = (
-                {"Cache-Control": "no-cache, no-store, must-revalidate"}
-                if candidate.name in no_cache_names or full_path.startswith("workbox-")
-                else {}
-            )
+            if candidate.suffix == ".html":
+                # Also when the service worker precaches /index.html directly.
+                headers = spa_headers
+            elif candidate.name in no_cache_names or full_path.startswith("workbox-"):
+                headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+            else:
+                headers = {}
             return FileResponse(candidate, headers=headers)
-        return FileResponse(
-            static_root / "index.html",
-            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
-        )
+        return FileResponse(static_root / "index.html", headers=spa_headers)

@@ -16,8 +16,23 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { formatLocationLabel } from '../utils/format';
-import type { Book, CopyItem, LocationItem, TagItem } from '../types';
+import { formatLocationLabel, splitAuthors } from '../utils/format';
+import BookAssistant from '../components/BookAssistant';
+import type { AssistField, Book, BookDraft, CopyItem, LocationItem, TagItem } from '../types';
+
+// Genres are tags on this page, so the assistant does not touch categories here.
+const DETAIL_ASSIST_FIELDS: AssistField[] = [
+  'title',
+  'subtitle',
+  'authors',
+  'publisher',
+  'published_year',
+  'page_count',
+  'language',
+  'description',
+  'isbn13',
+];
+
 
 export function BookDetailPage() {
   const { id } = useParams();
@@ -119,16 +134,37 @@ export function BookDetailPage() {
     }
   };
 
+  const editDraft: BookDraft = {
+    title: eTitle,
+    subtitle: eSubtitle || null,
+    isbn13: eIsbn || null,
+    authors: splitAuthors(eAuthors),
+    publisher: ePublisher || null,
+    published_year: eYear ? Number(eYear) : null,
+    page_count: ePages ? Number(ePages) : null,
+    language: eLang || null,
+    description: eDesc || null,
+  };
+
+  const applyAssistChanges = (c: Partial<BookDraft>) => {
+    if (c.title !== undefined) setETitle(c.title ?? '');
+    if (c.subtitle !== undefined) setESubtitle(c.subtitle ?? '');
+    if (c.isbn13 !== undefined) setEIsbn(c.isbn13 ?? '');
+    if (c.authors !== undefined) setEAuthors(c.authors.join(', '));
+    if (c.publisher !== undefined) setEPublisher(c.publisher ?? '');
+    if (c.published_year !== undefined) setEYear(c.published_year ? String(c.published_year) : '');
+    if (c.page_count !== undefined) setEPages(c.page_count ? String(c.page_count) : '');
+    if (c.language !== undefined) setELang(c.language ?? '');
+    if (c.description !== undefined) setEDesc(c.description ?? '');
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     await api.updateBook(bookId, {
       title: eTitle.trim(),
       subtitle: eSubtitle.trim() || null,
       isbn13: eIsbn.trim() || null,
-      authors: eAuthors
-        .split(',')
-        .map((a) => a.trim())
-        .filter(Boolean),
+      authors: splitAuthors(eAuthors),
       publisher: ePublisher.trim() || null,
       published_year: eYear ? Number(eYear) : null,
       page_count: ePages ? Number(ePages) : null,
@@ -728,6 +764,12 @@ export function BookDetailPage() {
             className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[var(--surface-elevated)] border border-[var(--border)] p-6 space-y-4"
           >
             <h3 className="font-serif-editorial text-xl font-semibold">Editar libro</h3>
+            <BookAssistant
+              draft={editDraft}
+              fields={DETAIL_ASSIST_FIELDS}
+              coverPath={book.cover_path}
+              onApply={applyAssistChanges}
+            />
             <div>
               <label className="block text-xs font-medium mb-1">Título *</label>
               <input
@@ -869,7 +911,7 @@ export function BookDetailPage() {
                       }
                     }}
                     placeholder="Nueva etiqueta"
-                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
                   />
                   <button
                     type="button"

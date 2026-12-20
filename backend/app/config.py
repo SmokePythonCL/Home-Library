@@ -18,6 +18,14 @@ class Settings(BaseSettings):
     local_vlm_api_key: str = ""
     local_vlm_model: str = ""
 
+    # Optional Gemini (Interactions API) for cover photo extraction; tried before the local VLM
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_seconds: float = 25.0
+
+    # Public HTTPS origin (e.g. https://biblioteca.example.com) used as OAuth issuer and MCP resource
+    public_url: str = ""
+
     # Auth / session
     jwt_algorithm: str = "HS256"
     jwt_expire_hours: int = 24 * 30  # 30 days for home PWA convenience

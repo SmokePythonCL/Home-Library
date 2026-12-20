@@ -11,17 +11,22 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Validación estricta de códigos `EAN-13` de libros (`978` / `979`) con dígito verificador, vibración, pitido y bloqueo anti-rebote de 2 segundos.
   - Detección de duplicados locales (suma **+1 ejemplar** en un toque sin duplicar la ficha).
   - Consulta concurrente a **Google Books API** y **Open Library API** con fusión inteligente y descarga/caché local de portadas en `.webp` (máx. 800 px de alto).
-- **Extracción local desde foto (Sin ISBN)**:
-  - Procesamiento 100% local con **RapidOCR (`rapidocr-onnxruntime`)** + heurística de tamaño/posición para sugerir título, autor, editorial e ISBN impreso.
-  - Soporte opcional para un **VLM local** (NPU/GPU u Ollama en LAN) compatible con OpenAI (`/v1/chat/completions`), con fallback automático a RapidOCR.
+- **Completar ficha desde foto (cuando el ISBN no aparece o el libro no tiene)**:
+  - Si el ISBN no se encuentra, el botón **Completar con foto** abre la cámara y conserva el ISBN escaneado como pista; también disponible en el modo ráfaga.
+  - Motores en cascada: **Gemini** (`GEMINI_API_KEY`, portada + contraportada opcional, salida JSON con esquema) → **VLM local** OpenAI-compatible (`LOCAL_VLM_BASE_URL`) → **RapidOCR** 100% local sin conexión.
+  - El resultado rellena el formulario para revisarlo; nunca se guarda automáticamente.
+  - **Ajustar con Gemini**: en el formulario de alta y en "Editar libro", un chat con Gemini propone cambios a la ficha (autores, año, sinopsis, etc.) que solo se aplican si los marcas; nada se guarda hasta pulsar Guardar. Usa la portada guardada como contexto.
 - **Importación y exportación Excel / CSV / JSON**:
   - Asistente de 3 pasos para `.xlsx` y `.csv` con vista previa, mapeo automático de columnas (ES/EN), deduplicación, creación automática de estanterías/etiquetas y enriquecimiento opcional por ISBN.
   - Exportación completa del catálogo a `.xlsx`, `.csv` o `.json`.
 - **Catálogo, Estanterías, Lectura y Préstamos**:
-  - Búsqueda instantánea en **SQLite + FTS5** sin tildes (`unicode61 remove_diacritics 2`) y filtros combinados.
+  - Búsqueda parcial sin tildes (fragmentos dentro de palabras: «critura» encuentra «Escritura») por título, autor, editorial, ISBN (con o sin guiones) y etiquetas; la sinopsis se sigue buscando con **FTS5**.
+  - **Búsqueda global** (`Ctrl/Cmd+K`, `/` o la lupa del header) con resultados agrupados: libros, autores, estanterías, etiquetas y préstamos activos.
   - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
   - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.
+- **Servidor MCP con OAuth 2.1** (`/api/mcp`):
+  - Conecta Claude, Gemini o Antigravity a la biblioteca para buscar, agregar y editar libros, préstamos y lectura (sin borrados). Registro dinámico de clientes, PKCE S256 y revocación desde Ajustes. Ver [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
 - **Multiusuario familiar**:
   - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
 
@@ -87,11 +92,15 @@ mkdir -p ~/home-library && cd ~/home-library
 | `SECRET_KEY` | Clave secreta para firmar tokens JWT | *(obligatorio cambiar en prod)* |
 | `APP_NAME` | Título de la aplicación | `Librería Digital` |
 | `DATA_DIR` | Ruta de datos dentro del contenedor | `/data` |
+| `PUBLIC_URL` | URL pública HTTPS; issuer OAuth y resource del MCP | *(vacío = se infiere de los headers)* |
 | `PORT` | Puerto expuesto en `docker-compose.yml` | `8080` |
 | `GOOGLE_BOOKS_API_KEY` | API key opcional para mayor cuota en Google Books | *(vacío)* |
 | `LOCAL_VLM_BASE_URL` | URL base de VLM local OpenAI-compatible (ej. `http://host.docker.internal:11434`) | *(vacío = usa RapidOCR)* |
 | `LOCAL_VLM_API_KEY` | Token opcional del VLM local | *(vacío)* |
 | `LOCAL_VLM_MODEL` | Nombre del modelo VLM | *(vacío)* |
+| `GEMINI_API_KEY` | API key de Gemini para leer portadas (se intenta antes que el VLM local) | *(vacío = desactivado)* |
+| `GEMINI_MODEL` | Modelo Gemini (Interactions API) | `gemini-3.8-flash` |
+| `GEMINI_TIMEOUT_SECONDS` | Tiempo máximo de espera de Gemini antes de pasar al siguiente motor | `25` |
 
 ---
 
@@ -136,8 +145,9 @@ npm run build
 ```text
 ├── backend/
 │   ├── app/
-│   │   ├── routers/         # Endpoints REST (auth, books, locations, tags, reading, loans, import_export, stats)
-│   │   ├── services/        # Metadatos ISBN, visión (RapidOCR/VLM), Excel/CSV
+│   │   ├── routers/         # Endpoints REST (auth, books, locations, tags, reading, loans, import_export, stats, search, oauth, mcp)
+│   │   ├── mcp/             # Herramientas MCP (delegan en los handlers REST)
+│   │   ├── services/        # Metadatos ISBN, visión (Gemini/VLM/RapidOCR), búsqueda, OAuth, Excel/CSV
 │   │   ├── auth.py          # JWT, bcrypt y dependencias de rol
 │   │   ├── config.py        # Configuración con pydantic-settings
 │   │   ├── database.py      # SQLite WAL + FTS5 + triggers

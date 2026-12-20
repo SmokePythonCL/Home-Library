@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Camera,
@@ -49,14 +49,16 @@ interface BurstEntry {
 }
 
 export function ScanPage() {
+  // Set when coming from "Agregar libro aquí" on a shelf.
+  const shelfParam = useSearchParams()[0].get('location_id') ?? '';
   const [tab, setTab] = useState<Tab>('isbn');
   const [burstMode, setBurstMode] = useState(false);
   const [burstQueue, setBurstQueue] = useState<BurstEntry[]>([]);
 
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
-  const [defaultLocationId, setDefaultLocationId] = useState<string>('');
-  const [formLocationId, setFormLocationId] = useState<string>('');
+  const [defaultLocationId, setDefaultLocationId] = useState<string>(shelfParam);
+  const [formLocationId, setFormLocationId] = useState<string>(shelfParam);
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
 
   // Lookup state (individual)
@@ -479,7 +481,7 @@ export function ScanPage() {
       setBackCoverFile(null);
       setOcrEngine(null);
       setOcrSuggestions([]);
-      setFormLocationId('');
+      setFormLocationId(shelfParam);
       setCoverUrlInput('');
       setCoverUrlInputOpen(false);
       setNewTagInput('');

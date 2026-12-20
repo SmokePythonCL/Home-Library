@@ -92,7 +92,7 @@ function toItems(data: GlobalSearchResponse): ResultItem[] {
       icon: Library,
       title: l.name,
       detail: `${l.room ? `${l.room} · ` : ''}${l.book_count} ${l.book_count === 1 ? 'libro' : 'libros'}`,
-      to: `/?location_id=${l.id}`,
+      to: `/shelves/${l.id}`,
     });
   }
   for (const t of data.tags) {

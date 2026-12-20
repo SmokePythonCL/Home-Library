@@ -37,10 +37,10 @@ export function ShelfPrintPage() {
     <div className="space-y-5">
       <div className="print:hidden flex items-center justify-between gap-3">
         <Link
-          to="/shelves"
+          to={`/shelves/${locationId}`}
           className="inline-flex items-center gap-1.5 text-sm text-[var(--ink-muted)] hover:text-[var(--ink)]"
         >
-          <ArrowLeft className="w-4 h-4" /> Volver a estanterías
+          <ArrowLeft className="w-4 h-4" /> Volver al estante
         </Link>
 
         <button

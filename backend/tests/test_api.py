@@ -663,3 +663,20 @@ def test_book_assist_rejects_bad_requests(client, monkeypatch):
         res = client.post("/api/books/assist", json=traversal)
     assert res.status_code == 502
     assert not any(p["type"] == "image" for p in captured["body"]["input"])
+
+
+def test_location_names_are_unique_on_create_and_rename(client):
+    _setup_admin(client)
+    first = client.post("/api/locations", json={"name": "Estante 1", "room": "Living"}).json()
+    second = client.post("/api/locations", json={"name": "Estante 2", "room": "Pieza"}).json()
+
+    res = client.post("/api/locations", json={"name": "Estante 1", "room": "Pieza"})
+    assert res.status_code == 409
+    res = client.patch(f"/api/locations/{second['id']}", json={"name": "Estante 1"})
+    assert res.status_code == 409
+    # Saving a shelf without renaming it is not a conflict with itself
+    res = client.patch(
+        f"/api/locations/{first['id']}", json={"name": "Estante 1", "room": "Comedor"}
+    )
+    assert res.status_code == 200
+    assert res.json()["room"] == "Comedor"

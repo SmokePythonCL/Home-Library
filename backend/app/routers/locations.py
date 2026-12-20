@@ -9,6 +9,8 @@ from app.schemas import LocationCreate, LocationOut, LocationUpdate
 
 router = APIRouter(prefix="/api/locations", tags=["locations"])
 
+NAME_TAKEN = "Ya existe un estante con ese nombre; usa uno distinto"
+
 
 @router.get("", response_model=list[LocationOut])
 async def list_locations(
@@ -43,7 +45,7 @@ async def create_location(
 ) -> LocationOut:
     existing = await db.scalar(select(Location).where(Location.name == payload.name.strip()))
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La ubicación ya existe")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NAME_TAKEN)
     loc = Location(
         name=payload.name.strip(),
         room=payload.room,
@@ -74,7 +76,13 @@ async def update_location(
     if loc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ubicación no encontrada")
     if payload.name is not None:
-        loc.name = payload.name.strip()
+        name = payload.name.strip()
+        duplicate = await db.scalar(
+            select(Location.id).where(Location.name == name, Location.id != loc.id)
+        )
+        if duplicate:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NAME_TAKEN)
+        loc.name = name
     if payload.room is not None:
         loc.room = payload.room
     if payload.shelf is not None:

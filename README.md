@@ -22,6 +22,8 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
 - **Catálogo, Estanterías, Lectura y Préstamos**:
   - Búsqueda parcial sin tildes (fragmentos dentro de palabras: «critura» encuentra «Escritura») por título, autor, editorial, ISBN (con o sin guiones) y etiquetas; la sinopsis se sigue buscando con **FTS5**.
   - **Búsqueda global** (`Ctrl/Cmd+K`, `/` o la lupa del header) con resultados agrupados: libros, autores, estanterías, etiquetas y préstamos activos.
+  - **Estanterías** en árbol habitación → estante, con una página por estante (libros, inventario imprimible y "Agregar libro aquí").
+  - **Etiquetas curadas**: un set común en español más las que crees a mano. **Categorizar con IA** envía la biblioteca a Gemini en JSON (título, autores, año, temas y sinopsis) y propone etiquetas de esa lista; revisas la propuesta antes de guardar. Los temas de los catálogos externos ya no crean etiquetas.
   - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
   - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.

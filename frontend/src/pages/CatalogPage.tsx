@@ -442,7 +442,7 @@ export function CatalogPage() {
             className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
           >
             <option value="">Todas las etiquetas</option>
-            {tags.map((t) => (
+            {tags.filter((t) => t.book_count > 0 || String(t.id) === tagId).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} ({t.book_count})
               </option>

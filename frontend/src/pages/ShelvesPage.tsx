@@ -4,6 +4,7 @@ import { FolderPlus } from 'lucide-react';
 import { api } from '../api';
 import { ShelfFormModal } from '../components/ShelfFormModal';
 import { ShelfTree } from '../components/ShelfTree';
+import { TagCategorizer } from '../components/TagCategorizer';
 import { TagManager } from '../components/TagManager';
 import { groupByRoom } from '../utils/format';
 import type { LocationItem, TagItem } from '../types';
@@ -76,7 +77,10 @@ export function ShelvesPage() {
           No se pudieron cargar las estanterías. Recarga la página.
         </p>
       ) : showTags ? (
-        <TagManager tags={tags} onChange={load} />
+        <div className="space-y-4">
+          <TagCategorizer tags={tags} onApplied={load} />
+          <TagManager tags={tags} onChange={load} />
+        </div>
       ) : locations.length === 0 ? (
         <p className="rounded-3xl border border-dashed border-[var(--border)] p-10 text-center text-sm text-[var(--ink-muted)]">
           Crea tu primer estante para registrar dónde está cada libro.

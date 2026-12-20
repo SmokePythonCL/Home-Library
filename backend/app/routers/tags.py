@@ -5,7 +5,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import BookTag, Tag, User
-from app.schemas import TagCreate, TagOut
+from app.schemas import (
+    CategorizeApplied,
+    CategorizeApply,
+    CategorizePreview,
+    CategorizeRequest,
+    TagCreate,
+    TagOut,
+)
+from app.services.gemini import is_gemini_configured
+from app.services.oauth import rate_limiter
+from app.services.tagging import (
+    CategorizeUnavailable,
+    apply_categorization,
+    preview_categorization,
+)
+from app.text import normalize
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
 
@@ -31,14 +46,50 @@ async def create_tag(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TagOut:
-    existing = await db.scalar(select(Tag).where(Tag.name == payload.name.strip()))
-    if existing:
+    # "poesia" and "Poesía" are the same tag
+    names = (await db.execute(select(Tag.name))).scalars()
+    if normalize(payload.name.strip()) in {normalize(n) for n in names}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La etiqueta ya existe")
     tag = Tag(name=payload.name.strip(), color=payload.color)
     db.add(tag)
     await db.commit()
     await db.refresh(tag)
     return TagOut(id=tag.id, name=tag.name, color=tag.color, book_count=0)
+
+
+@router.post("/categorize", response_model=CategorizePreview)
+async def categorize(
+    payload: CategorizeRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CategorizePreview:
+    """Propose tags for the library with Gemini; nothing is saved until /categorize/apply."""
+    if not is_gemini_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Configura GEMINI_API_KEY para categorizar con IA",
+        )
+    if not rate_limiter.allow(f"categorize:{current_user.id}", limit=5, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados intentos; espera un minuto",
+        )
+    try:
+        return await preview_categorization(db, payload.include_tagged)
+    except CategorizeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Gemini no respondió; intenta de nuevo",
+        ) from exc
+
+
+@router.post("/categorize/apply", response_model=CategorizeApplied)
+async def categorize_apply(
+    payload: CategorizeApply,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CategorizeApplied:
+    return await apply_categorization(db, payload)
 
 
 @router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)

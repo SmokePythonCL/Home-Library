@@ -78,6 +78,41 @@ class TagOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CategorizeRequest(BaseModel):
+    include_tagged: bool = False
+
+
+class TagSuggestion(BaseModel):
+    book_id: int
+    title: str
+    authors: list[str]
+    tag_ids: list[int]
+
+
+class CategorizePreview(BaseModel):
+    suggestions: list[TagSuggestion]
+    # Tags auto-created from external catalog subjects; the user picks which ones to delete.
+    obsolete_tags: list[TagOut]
+    reviewed: int
+    failed: int
+    remaining: int
+
+
+class TagAssignment(BaseModel):
+    book_id: int
+    tag_ids: list[int] = Field(max_length=20)
+
+
+class CategorizeApply(BaseModel):
+    assignments: list[TagAssignment] = Field(default_factory=list, max_length=500)
+    delete_tag_ids: list[int] = Field(default_factory=list, max_length=500)
+
+
+class CategorizeApplied(BaseModel):
+    books_updated: int
+    tags_deleted: int
+
+
 # --- Copies & Loans ---
 class CopyCreate(BaseModel):
     location_id: int | None = None

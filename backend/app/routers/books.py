@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Book, BookTag, Copy, Location, Tag, User
+from app.models import Book, BookTag, Copy, Location, User
 from app.schemas import (
     BookAssistRequest,
     BookAssistResponse,
@@ -31,6 +31,7 @@ from app.services.catalog import BookFilters, query_books
 from app.services.book_assist import AssistUnavailable, assist_book
 from app.services.gemini import is_gemini_configured
 from app.services.oauth import rate_limiter
+from app.services.tagging import match_existing_tags
 from app.services.vision import extract_book_from_photo
 
 router = APIRouter(prefix="/api/books", tags=["books"])
@@ -330,35 +331,7 @@ async def create_book(
 
     tag_ids_to_link = set(payload.tag_ids)
     if payload.auto_tags and payload.categories:
-        ignored_subjects = {
-            "accessible book",
-            "protected daisy",
-            "in library",
-            "internet archive",
-            "lending library",
-            "overdrive",
-        }
-        existing_tags_res = await db.execute(select(Tag))
-        tags_by_lower = {t.name.lower(): t for t in existing_tags_res.scalars().all()}
-        added_auto = 0
-        for raw_cat in payload.categories:
-            clean_cat = raw_cat.strip()
-            if (
-                not clean_cat
-                or len(clean_cat) > 36
-                or clean_cat.lower() in ignored_subjects
-            ):
-                continue
-            tag_obj = tags_by_lower.get(clean_cat.lower())
-            if tag_obj is None:
-                tag_obj = Tag(name=clean_cat)
-                db.add(tag_obj)
-                await db.flush()
-                tags_by_lower[clean_cat.lower()] = tag_obj
-            tag_ids_to_link.add(tag_obj.id)
-            added_auto += 1
-            if added_auto >= 4:
-                break
+        tag_ids_to_link |= await match_existing_tags(db, payload.categories)
 
     for tid in tag_ids_to_link:
         db.add(BookTag(book_id=book.id, tag_id=tid))

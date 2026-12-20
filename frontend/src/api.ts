@@ -19,6 +19,8 @@ import type {
   AssistMessage,
   BookAssistResponse,
   BookDraft,
+  CategorizePreview,
+  TagSuggestion,
 } from './types';
 
 export class ApiError extends Error {
@@ -189,6 +191,19 @@ export const api = {
   listTags: () => request<TagItem[]>('/api/tags'),
   createTag: (body: { name: string; color: string }) =>
     request<TagItem>('/api/tags', { method: 'POST', body: JSON.stringify(body) }),
+  categorizeTags: (includeTagged: boolean) =>
+    request<CategorizePreview>('/api/tags/categorize', {
+      method: 'POST',
+      body: JSON.stringify({ include_tagged: includeTagged }),
+    }),
+  applyCategorization: (body: {
+    assignments: Pick<TagSuggestion, 'book_id' | 'tag_ids'>[];
+    delete_tag_ids: number[];
+  }) =>
+    request<{ books_updated: number; tags_deleted: number }>('/api/tags/categorize/apply', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   deleteTag: (id: number) => request<void>(`/api/tags/${id}`, { method: 'DELETE' }),
 
   // Loans

@@ -245,3 +245,18 @@ export interface BookAssistResponse {
   reply: string;
   changes: Partial<BookDraft>;
 }
+
+export interface TagSuggestion {
+  book_id: number;
+  title: string;
+  authors: string[];
+  tag_ids: number[];
+}
+
+export interface CategorizePreview {
+  suggestions: TagSuggestion[];
+  obsolete_tags: TagItem[];
+  reviewed: number;
+  failed: number;
+  remaining: number;
+}

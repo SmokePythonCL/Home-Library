@@ -680,3 +680,102 @@ def test_location_names_are_unique_on_create_and_rename(client):
     )
     assert res.status_code == 200
     assert res.json()["room"] == "Comedor"
+
+
+def _tag_names(client) -> set[str]:
+    return {t["name"] for t in client.get("/api/tags").json()}
+
+
+def test_common_tags_are_seeded_once(client):
+    import asyncio
+
+    from app.database import init_db
+
+    _setup_admin(client)
+    tags = {t["name"]: t["id"] for t in client.get("/api/tags").json()}
+    assert {"Novela", "Poesía", "Literatura chilena"} <= set(tags)
+
+    client.delete(f"/api/tags/{tags['Cocina']}")
+    asyncio.run(init_db())
+    assert "Cocina" not in _tag_names(client)
+    assert client.post("/api/tags", json={"name": "poesia"}).status_code == 409
+
+
+def test_external_categories_only_link_existing_tags(client):
+    _setup_admin(client)
+    before = _tag_names(client)
+    res = client.post(
+        "/api/books",
+        json={"title": "X", "categories": ["poesia", "Love stories"], "source": "isbn"},
+    )
+    assert [t["name"] for t in res.json()["tags"]] == ["Poesía"]
+    assert res.json()["categories"] == ["poesia", "Love stories"]
+    assert _tag_names(client) == before
+
+
+def test_categorize_library_preview_and_apply(client, monkeypatch):
+    import json
+
+    from app.config import settings
+
+    _setup_admin(client)
+    assert client.post("/api/tags/categorize", json={}).status_code == 503
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    tags = {t["name"]: t["id"] for t in client.get("/api/tags").json()}
+    old = client.post("/api/tags", json={"name": "Love stories"}).json()["id"]
+    mine = client.post("/api/tags", json={"name": "Regalos"}).json()["id"]
+
+    def add(title, tag_ids, categories=()):
+        body = {"title": title, "tag_ids": tag_ids, "categories": list(categories)}
+        return client.post("/api/books", json={**body, "source": "manual"}).json()["id"]
+
+    romance = add("Amor", [old], ["Love stories"])
+    unknown = add("Desconocido", [])
+    tagged = add("Ya etiquetado", [mine])
+
+    captured: dict = {}
+    answer = json.dumps(
+        {
+            "libros": [
+                {"id": romance, "etiquetas": ["Romance", "Inventada", "Love stories"]},
+                {"id": unknown, "etiquetas": []},
+                {"id": 9999, "etiquetas": ["Novela"]},
+            ]
+        }
+    )
+    with patch("httpx.AsyncClient.post", new=_fake_gemini(answer, captured)):
+        res = client.post("/api/tags/categorize", json={})
+    assert res.status_code == 200, res.text
+    preview = res.json()
+    # Only tags from the vocabulary survive, and nothing has been saved yet
+    assert [(s["book_id"], s["tag_ids"]) for s in preview["suggestions"]] == [
+        (romance, [tags["Romance"]])
+    ]
+    assert [t["name"] for t in preview["obsolete_tags"]] == ["Love stories"]
+    assert (preview["reviewed"], preview["failed"], preview["remaining"]) == (2, 0, 0)
+    assert [t["id"] for t in client.get(f"/api/books/{romance}").json()["tags"]] == [old]
+
+    sent = json.loads(captured["body"]["input"][1]["text"])
+    assert {b["id"] for b in sent["libros"]} == {romance, unknown}
+    assert "Regalos" in sent["etiquetas"] and "Love stories" not in sent["etiquetas"]
+
+    payload = {
+        "assignments": [
+            {"book_id": romance, "tag_ids": [tags["Romance"], old, 9999]},
+            {"book_id": 9999, "tag_ids": [tags["Romance"]]},
+        ],
+        "delete_tag_ids": [old],
+    }
+    res = client.post("/api/tags/categorize/apply", json=payload)
+    assert res.json() == {"books_updated": 1, "tags_deleted": 1}
+    book = client.get(f"/api/books/{romance}").json()
+    assert [t["name"] for t in book["tags"]] == ["Romance"]
+    book = client.get(f"/api/books/{tagged}").json()
+    assert [t["name"] for t in book["tags"]] == ["Regalos"]
+    # Applying twice is harmless
+    res = client.post("/api/tags/categorize/apply", json=payload)
+    assert res.json() == {"books_updated": 0, "tags_deleted": 0}
+
+    with patch("httpx.AsyncClient.post", new=_fake_gemini("no es json", {})):
+        assert client.post("/api/tags/categorize", json={}).status_code == 502

@@ -1,17 +1,20 @@
 name: Build and Deploy
 
-# Deploys only when a PR into main is merged (or manually from main).
-# Direct pushes to main do not trigger anything.
+# Tests run on every PR. Build and deploy run on pushes to main only when the
+# pushed commit belongs to a merged PR (the `gate` job), or on a manual dispatch
+# from main. A loose commit pushed straight to main is tested but not deployed.
 on:
   pull_request:
     branches:
       - main
-    types: [opened, synchronize, reopened, closed]
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'closed' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   REGISTRY: ghcr.io
@@ -20,12 +23,9 @@ env:
 jobs:
   test-backend:
     name: Backend Tests (Python 3.12)
-    if: github.event.action != 'closed' || github.event.pull_request.merged
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || '' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -49,12 +49,9 @@ jobs:
 
   test-frontend:
     name: Frontend Build (PWA)
-    if: github.event.action != 'closed' || github.event.pull_request.merged
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || '' }}
 
       - uses: actions/setup-node@v4
         with:
@@ -68,10 +65,40 @@ jobs:
           npm ci --no-fund --no-audit
           npm run build
 
+  gate:
+    name: Require merged PR
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      from_pr: ${{ steps.check.outputs.from_pr }}
+    steps:
+      - name: Check the pushed commit comes from a merged PR into main
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          merged=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | length')
+          if [ "$merged" -gt 0 ]; then
+            echo "from_pr=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "from_pr=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Commit pushed directly to main without a merged PR; skipping deploy."
+          fi
+
   build-and-push:
     name: Build & Push Multi-Arch Image (GHCR)
-    needs: [test-backend, test-frontend]
-    if: (github.event_name == 'pull_request' && github.event.pull_request.merged) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [test-backend, test-frontend, gate]
+    if: >-
+      !cancelled()
+      && needs.test-backend.result == 'success'
+      && needs.test-frontend.result == 'success'
+      && ((github.event_name == 'push' && needs.gate.outputs.from_pr == 'true')
+          || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -80,8 +107,6 @@ jobs:
       image_tag: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -96,11 +121,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Tag from the checked-out merge commit, not the PR event's ref
-      - name: Resolve deployed commit
-        id: rev
-        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
-
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -108,7 +128,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest
-            type=raw,value=sha-${{ steps.rev.outputs.short }}
+            type=sha,prefix=sha-
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
@@ -124,15 +144,13 @@ jobs:
   deploy:
     name: Deploy to Edge 50 Pro via Tailscale
     needs: build-and-push
-    if: (github.event_name == 'pull_request' && github.event.pull_request.merged) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: ${{ !cancelled() && needs.build-and-push.result == 'success' }}
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-eqe
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
 
       - name: Connect to Tailscale
         uses: tailscale/github-action@v3

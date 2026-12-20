@@ -7,7 +7,6 @@ import {
   LayoutGrid,
   List,
   Plus,
-  Search,
   SlidersHorizontal,
   Star,
   X,
@@ -20,10 +19,23 @@ import type { Book, LocationItem, StatsResponse, TagItem } from '../types';
 const MONTH_LABELS = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
 export function CatalogPage() {
-  const [searchParams] = useSearchParams();
-  const initialLoc = searchParams.get('location_id') || '';
-  const initialTag = searchParams.get('tag_id') || '';
-  const initialQ = searchParams.get('q') || '';
+  // The URL owns these three: global search and the shelves page link here with them.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const q = searchParams.get('q') || '';
+  const locationId = searchParams.get('location_id') || '';
+  const tagId = searchParams.get('tag_id') || '';
+  const updateParams = (changes: Record<string, string>) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(changes)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
+        return next;
+      },
+      { replace: true }
+    );
 
   const [books, setBooks] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
@@ -31,16 +43,12 @@ export function CatalogPage() {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
 
-  const [q, setQ] = useState(initialQ);
-  const [debouncedQ, setDebouncedQ] = useState(initialQ);
-  const [locationId, setLocationId] = useState<string>(initialLoc);
-  const [tagId, setTagId] = useState<string>(initialTag);
   const [readingStatus, setReadingStatus] = useState<string>('');
   const [loanedOnly, setLoanedOnly] = useState(false);
   const [withoutCover, setWithoutCover] = useState(false);
   const [sort, setSort] = useState<'recent' | 'title_asc' | 'author_asc' | 'year_desc'>('recent');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [filtersOpen, setFiltersOpen] = useState(Boolean(initialLoc || initialTag));
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(locationId || tagId));
   const [statsOpen, setStatsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -51,23 +59,22 @@ export function CatalogPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const PAGE_SIZE = 60;
 
-  // Global search navigates here with ?q= / ?location_id= / ?tag_id= while the page may already be mounted.
-  const paramsKey = searchParams.toString();
   useEffect(() => {
-    const nextQ = searchParams.get('q') || '';
-    const nextLoc = searchParams.get('location_id') || '';
-    const nextTag = searchParams.get('tag_id') || '';
-    setQ(nextQ);
-    setDebouncedQ(nextQ);
-    setLocationId(nextLoc);
-    setTagId(nextTag);
-    if (nextLoc || nextTag) setFiltersOpen(true);
-  }, [paramsKey]);
+    if (locationId || tagId) setFiltersOpen(true);
+  }, [locationId, tagId]);
 
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQ(q), 220);
-    return () => clearTimeout(t);
-  }, [q]);
+  const fetchBooks = (offset: number) =>
+    api.listBooks({
+      q,
+      location_id: locationId ? Number(locationId) : undefined,
+      tag_id: tagId ? Number(tagId) : undefined,
+      reading_status: readingStatus || undefined,
+      loaned_only: loanedOnly,
+      without_cover: withoutCover,
+      sort,
+      limit: PAGE_SIZE,
+      offset,
+    });
 
   useEffect(() => {
     Promise.all([api.stats(), api.listLocations(), api.listTags()])
@@ -82,18 +89,7 @@ export function CatalogPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api
-      .listBooks({
-        q: debouncedQ,
-        location_id: locationId ? Number(locationId) : undefined,
-        tag_id: tagId ? Number(tagId) : undefined,
-        reading_status: readingStatus || undefined,
-        loaned_only: loanedOnly,
-        without_cover: withoutCover,
-        sort,
-        limit: PAGE_SIZE,
-        offset: 0,
-      })
+    fetchBooks(0)
       .then((res) => {
         if (!cancelled) {
           setBooks(res.items);
@@ -106,22 +102,12 @@ export function CatalogPage() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQ, locationId, tagId, readingStatus, loanedOnly, withoutCover, sort]);
+  }, [q, locationId, tagId, readingStatus, loanedOnly, withoutCover, sort]);
 
   const handleLoadMore = async () => {
     setLoadingMore(true);
     try {
-      const res = await api.listBooks({
-        q: debouncedQ,
-        location_id: locationId ? Number(locationId) : undefined,
-        tag_id: tagId ? Number(tagId) : undefined,
-        reading_status: readingStatus || undefined,
-        loaned_only: loanedOnly,
-        without_cover: withoutCover,
-        sort,
-        limit: PAGE_SIZE,
-        offset: books.length,
-      });
+      const res = await fetchBooks(books.length);
       setBooks((prev) => [...prev, ...res.items]);
       setTotal(res.total);
     } finally {
@@ -156,17 +142,7 @@ export function CatalogPage() {
       setSelectionMode(false);
       setSelectedIds([]);
       setBulkLocId('');
-      const res = await api.listBooks({
-        q: debouncedQ,
-        location_id: locationId ? Number(locationId) : undefined,
-        tag_id: tagId ? Number(tagId) : undefined,
-        reading_status: readingStatus || undefined,
-        loaned_only: loanedOnly,
-        without_cover: withoutCover,
-        sort,
-        limit: PAGE_SIZE,
-        offset: 0,
-      });
+      const res = await fetchBooks(0);
       setBooks(res.items);
       setTotal(res.total);
     } finally {
@@ -185,17 +161,7 @@ export function CatalogPage() {
       setSelectionMode(false);
       setSelectedIds([]);
       setBulkTagId('');
-      const res = await api.listBooks({
-        q: debouncedQ,
-        location_id: locationId ? Number(locationId) : undefined,
-        tag_id: tagId ? Number(tagId) : undefined,
-        reading_status: readingStatus || undefined,
-        loaned_only: loanedOnly,
-        without_cover: withoutCover,
-        sort,
-        limit: PAGE_SIZE,
-        offset: 0,
-      });
+      const res = await fetchBooks(0);
       setBooks(res.items);
       setTotal(res.total);
     } finally {
@@ -364,19 +330,23 @@ export function CatalogPage() {
         </div>
       )}
 
-      {/* Search + Sort + View controls */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar título, autor, editorial o ISBN..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm focus:outline-none focus:border-[var(--accent)]"
-          />
+      {q && (
+        <div className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 truncate">
+            Resultados para <strong>«{q}»</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => updateParams({ q: '' })}
+            className="inline-flex items-center gap-1 shrink-0 text-xs text-[var(--accent)] hover:underline"
+          >
+            <X className="w-3.5 h-3.5" /> Quitar búsqueda
+          </button>
         </div>
+      )}
 
+      {/* Sort + View controls */}
+      <div className="flex flex-wrap items-center gap-2">
         <select
           value={sort}
           onChange={(e) =>
@@ -455,7 +425,7 @@ export function CatalogPage() {
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <select
             value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
+            onChange={(e) => updateParams({ location_id: e.target.value })}
             className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
           >
             <option value="">Todas las estanterías</option>
@@ -468,11 +438,11 @@ export function CatalogPage() {
 
           <select
             value={tagId}
-            onChange={(e) => setTagId(e.target.value)}
+            onChange={(e) => updateParams({ tag_id: e.target.value })}
             className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
           >
             <option value="">Todas las etiquetas</option>
-            {tags.map((t) => (
+            {tags.filter((t) => t.book_count > 0 || String(t.id) === tagId).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} ({t.book_count})
               </option>
@@ -516,8 +486,7 @@ export function CatalogPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setLocationId('');
-                  setTagId('');
+                  updateParams({ location_id: '', tag_id: '' });
                   setReadingStatus('');
                   setLoanedOnly(false);
                   setWithoutCover(false);
@@ -606,7 +575,7 @@ export function CatalogPage() {
       ) : books.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)]/60 p-10 text-center space-y-3">
           <p className="font-serif-editorial text-xl font-medium">
-            {debouncedQ || activeFiltersCount > 0
+            {q || activeFiltersCount > 0
               ? 'No hay libros que coincidan con tu búsqueda'
               : 'Tu biblioteca aún está vacía'}
           </p>

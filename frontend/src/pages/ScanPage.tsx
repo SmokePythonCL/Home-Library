@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Camera,
@@ -18,11 +18,12 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { ENGINE_LABELS, type VisionEngine } from '../visionEngines';
-import { formatLocationLabel, splitAuthors } from '../utils/format';
+import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
 import BookAssistant from '../components/BookAssistant';
 import type { AssistField, Book, BookDraft, LocationItem, MetadataCandidate, TagItem } from '../types';
 
+// Genres are curated tags the user picks, so the assistant does not touch them.
 const SCAN_ASSIST_FIELDS: AssistField[] = [
   'title',
   'subtitle',
@@ -33,7 +34,6 @@ const SCAN_ASSIST_FIELDS: AssistField[] = [
   'language',
   'description',
   'isbn13',
-  'categories',
 ];
 
 
@@ -49,15 +49,18 @@ interface BurstEntry {
 }
 
 export function ScanPage() {
+  // Set when coming from "Agregar libro aquí" on a shelf.
+  const shelfParam = useSearchParams()[0].get('location_id') ?? '';
   const [tab, setTab] = useState<Tab>('isbn');
   const [burstMode, setBurstMode] = useState(false);
   const [burstQueue, setBurstQueue] = useState<BurstEntry[]>([]);
 
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
-  const [defaultLocationId, setDefaultLocationId] = useState<string>('');
-  const [formLocationId, setFormLocationId] = useState<string>('');
+  const [defaultLocationId, setDefaultLocationId] = useState<string>(shelfParam);
+  const [formLocationId, setFormLocationId] = useState<string>(shelfParam);
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const presetTagIds = useRef<number[]>([]);
 
   // Lookup state (individual)
   const [manualIsbn, setManualIsbn] = useState('');
@@ -121,6 +124,19 @@ export function ScanPage() {
     );
   };
 
+  // Preselects known tags, replacing the previous candidate's. Other subjects are stored
+  // with the book but never become tags.
+  const applySubjects = (subjects: string[]) => {
+    const keys = new Set(subjects.map(foldText));
+    const known = tags.filter((t) => keys.has(foldText(t.name))).map((t) => t.id);
+    const previous = presetTagIds.current;
+    presetTagIds.current = known;
+    setCategories(subjects);
+    setSelectedTagIds((prev) => [
+      ...new Set([...prev.filter((id) => !previous.includes(id)), ...known]),
+    ]);
+  };
+
   const applyCandidate = (
     c: MetadataCandidate,
     src: BookSource,
@@ -135,7 +151,7 @@ export function ScanPage() {
     setPageCount(c.page_count ? String(c.page_count) : '');
     setLanguage(c.language || 'es');
     setDescription(c.description || '');
-    setCategories(c.categories || []);
+    applySubjects(c.categories || []);
     if (keepUploadedCover && uploadedCoverPath) {
       setCoverPath(uploadedCoverPath);
       setCoverUrl('');
@@ -253,7 +269,7 @@ export function ScanPage() {
         setIsbn13(res.isbn13 || code);
         setTitle('');
         setAuthorsText('');
-        setCategories([]);
+        applySubjects([]);
         setFormOpen(true);
         setSource('isbn');
       }
@@ -355,18 +371,21 @@ export function ScanPage() {
     }
   };
 
-  const handleAddCustomTag = () => {
+  const handleAddCustomTag = async () => {
     const name = newTagInput.trim();
     if (!name) return;
-    const existing = tags.find((t) => t.name.toLowerCase() === name.toLowerCase());
-    if (existing) {
-      if (!selectedTagIds.includes(existing.id)) {
-        setSelectedTagIds((prev) => [...prev, existing.id]);
+    try {
+      let tag = tags.find((t) => foldText(t.name) === foldText(name));
+      if (!tag) {
+        tag = await api.createTag({ name, color: '#B4533C' });
+        setTags((prev) => [...prev, tag!]);
       }
-    } else if (!categories.some((c) => c.toLowerCase() === name.toLowerCase())) {
-      setCategories((prev) => [...prev, name]);
+      const { id } = tag;
+      setSelectedTagIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      setNewTagInput('');
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'No se pudo crear la etiqueta');
     }
-    setNewTagInput('');
   };
 
   const handleRemoveCoverPhoto = () => {
@@ -419,7 +438,6 @@ export function ScanPage() {
     language: language || null,
     description: description || null,
     isbn13: isbn13 || null,
-    categories,
   };
 
   const applyAssistChanges = (c: Partial<BookDraft>) => {
@@ -432,7 +450,6 @@ export function ScanPage() {
     if (c.language !== undefined) setLanguage(c.language ?? '');
     if (c.description !== undefined) setDescription(c.description ?? '');
     if (c.isbn13 !== undefined) setIsbn13(c.isbn13 ?? '');
-    if (c.categories !== undefined) setCategories(c.categories);
   };
 
   const handleSaveBook = async (e: React.FormEvent) => {
@@ -456,7 +473,7 @@ export function ScanPage() {
         source,
         location_id: formLocationId ? Number(formLocationId) : null,
         tag_ids: selectedTagIds,
-        auto_tags: true,
+        auto_tags: false,
       });
       setSavedBook(created);
       setFormOpen(false);
@@ -479,7 +496,7 @@ export function ScanPage() {
       setBackCoverFile(null);
       setOcrEngine(null);
       setOcrSuggestions([]);
-      setFormLocationId('');
+      setFormLocationId(shelfParam);
       setCoverUrlInput('');
       setCoverUrlInputOpen(false);
       setNewTagInput('');
@@ -1240,10 +1257,9 @@ export function ScanPage() {
             </div>
 
             <div className="sm:col-span-2 space-y-2">
-              <label className="block text-xs font-medium">Categorías / Etiquetas</label>
+              <label className="block text-xs font-medium">Etiquetas</label>
 
-              {/* Selected existing tags + suggested/new category chips */}
-              {(selectedTagIds.length > 0 || categories.length > 0) && (
+              {selectedTagIds.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {selectedTagIds.map((tid) => {
                     const tag = tags.find((t) => t.id === tid);
@@ -1265,24 +1281,6 @@ export function ScanPage() {
                       </span>
                     );
                   })}
-                  {categories.map((cat, idx) => (
-                    <span
-                      key={`cat-${cat}-${idx}`}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)]"
-                    >
-                      {cat}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCategories((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="text-[var(--ink-muted)] hover:text-red-500"
-                        title="Quitar etiqueta"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
                 </div>
               )}
 
@@ -1315,7 +1313,7 @@ export function ScanPage() {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        handleAddCustomTag();
+                        void handleAddCustomTag();
                       }
                     }}
                     placeholder="Nueva etiqueta (ej. Novela)"
@@ -1323,7 +1321,7 @@ export function ScanPage() {
                   />
                   <button
                     type="button"
-                    onClick={handleAddCustomTag}
+                    onClick={() => void handleAddCustomTag()}
                     className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
                   >
                     Agregar

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Send, Sparkles } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { geminiAvailable } from '../utils/gemini';
 import type { AssistField, AssistMessage, BookDraft } from '../types';
 
 const FIELD_LABELS: Record<AssistField, string> = {
@@ -27,15 +28,6 @@ interface Turn extends AssistMessage {
   // Form values when the proposal arrived, so the diff stays readable after applying it.
   before?: BookDraft;
   applied?: boolean;
-}
-
-let geminiStatus: Promise<boolean> | null = null;
-function geminiAvailable(): Promise<boolean> {
-  geminiStatus ??= api
-    .visionStatus()
-    .then((s) => s.gemini_configured)
-    .catch(() => false);
-  return geminiStatus;
 }
 
 function formatValue(value: unknown): string {

@@ -148,7 +148,9 @@ async def run_gemini(
         return None
 
 
-async def interact(content: list[dict[str, str]], schema: dict[str, Any]) -> str | None:
+async def interact(
+    content: list[dict[str, str]], schema: dict[str, Any], timeout: float | None = None
+) -> str | None:
     """Run one stateless interaction with a JSON schema; return the model text or None."""
     body = {
         "model": settings.gemini_model,
@@ -162,7 +164,7 @@ async def interact(content: list[dict[str, str]], schema: dict[str, Any]) -> str
         "Content-Type": "application/json",
     }
     try:
-        async with httpx.AsyncClient(timeout=settings.gemini_timeout_seconds) as client:
+        async with httpx.AsyncClient(timeout=timeout or settings.gemini_timeout_seconds) as client:
             resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
         if resp.status_code != 200:
             # Body may echo request details; log status and a short excerpt only, never the key.

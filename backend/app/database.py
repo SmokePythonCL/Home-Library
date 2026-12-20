@@ -158,9 +158,11 @@ FTS_SETUP_STATEMENTS = [
 async def init_db() -> None:
     """Create all tables and FTS5 virtual table + triggers."""
     import app.models  # noqa: F401 - ensure models are registered
+    from app.services.tagging import seed_common_tags
 
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         for stmt in FTS_SETUP_STATEMENTS:
             await conn.execute(text(stmt))
+        await seed_common_tags(conn)

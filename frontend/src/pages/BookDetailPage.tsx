@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { formatLocationLabel, splitAuthors } from '../utils/format';
+import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import BookAssistant from '../components/BookAssistant';
 import type { AssistField, Book, BookDraft, CopyItem, LocationItem, TagItem } from '../types';
 
@@ -179,7 +179,7 @@ export function BookDetailPage() {
   const handleAddTagInEdit = async () => {
     const name = newTagInput.trim();
     if (!name) return;
-    const existing = allTags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+    const existing = allTags.find((t) => foldText(t.name) === foldText(name));
     if (existing) {
       if (!eTagIds.includes(existing.id)) setETagIds((prev) => [...prev, existing.id]);
     } else {

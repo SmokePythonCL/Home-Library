@@ -222,6 +222,9 @@ class Ebook(Base):
     progress_entries: Mapped[list["EbookProgress"]] = relationship(
         back_populates="ebook", cascade="all, delete-orphan"
     )
+    bookmarks: Mapped[list["EbookBookmark"]] = relationship(
+        back_populates="ebook", cascade="all, delete-orphan", order_by="EbookBookmark.created_at.desc()"
+    )
 
 
 class EbookProgress(Base):
@@ -244,6 +247,25 @@ class EbookProgress(Base):
 
     user: Mapped["User"] = relationship()
     ebook: Mapped["Ebook"] = relationship(back_populates="progress_entries")
+
+
+class EbookBookmark(Base):
+    __tablename__ = "ebook_bookmarks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ebook_id: Mapped[int] = mapped_column(
+        ForeignKey("ebooks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    cfi: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(String(300), nullable=False, default="Marcador")
+    progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped["User"] = relationship()
+    ebook: Mapped["Ebook"] = relationship(back_populates="bookmarks")
 
 
 class OAuthClient(Base):

@@ -226,6 +226,35 @@ class EbookProgressOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EbookBookmarkCreate(BaseModel):
+    cfi: str = Field(min_length=1, max_length=2000)
+    label: str = Field(default="Marcador", min_length=1, max_length=300)
+    progress: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EbookBookmarkOut(BaseModel):
+    id: int
+    ebook_id: int
+    cfi: str
+    label: str
+    progress: float
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ContinueReadingItem(BaseModel):
+    ebook_id: int
+    book_id: int
+    title: str
+    authors: list[str]
+    cover_path: str | None = None
+    format: str
+    progress: float
+    chapter_title: str | None = None
+    updated_at: datetime | None = None
+
+
 class EbookOut(BaseModel):
     id: int
     book_id: int

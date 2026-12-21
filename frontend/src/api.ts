@@ -1,7 +1,9 @@
 import type {
   BackupStatus,
   Book,
+  ContinueReadingItem,
   CopyItem,
+  EbookBookmark,
   EbookDetailResponse,
   EbookImportResponse,
   EbookItem,
@@ -199,6 +201,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  continueReading: () => request<ContinueReadingItem[]>('/api/ebooks/continue-reading'),
+  listBookmarks: (ebookId: number) => request<EbookBookmark[]>(`/api/ebooks/${ebookId}/bookmarks`),
+  createBookmark: (
+    ebookId: number,
+    body: { cfi: string; label: string; progress: number }
+  ) =>
+    request<EbookBookmark>(`/api/ebooks/${ebookId}/bookmarks`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteBookmark: (ebookId: number, bookmarkId: number) =>
+    request<void>(`/api/ebooks/${ebookId}/bookmarks/${bookmarkId}`, { method: 'DELETE' }),
   sendToKindle: (ebookId: number, targetEmail?: string | null) =>
     request<{ ok: boolean; sent_to: string; filename: string }>(
       `/api/ebooks/${ebookId}/send-kindle`,

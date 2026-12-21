@@ -308,10 +308,26 @@ export function BookDetailPage() {
     return <div className="py-16 text-center text-sm">Libro no encontrado.</div>;
   }
 
+  const primaryEbook = (() => {
+    if (!book?.ebooks.length) return null;
+    const withProgress = book.ebooks.filter((eb) => (eb.progress?.progress ?? 0) > 0);
+    if (withProgress.length) {
+      return [...withProgress].sort(
+        (a, b) => (b.progress?.progress ?? 0) - (a.progress?.progress ?? 0)
+      )[0];
+    }
+    return (
+      book.ebooks.find((eb) => eb.format === 'epub') ||
+      book.ebooks.find((eb) => eb.format === 'pdf') ||
+      book.ebooks[0]
+    );
+  })();
+  const primaryPct = Math.round((primaryEbook?.progress?.progress ?? 0) * 100);
+
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => navigate(-1)}
@@ -321,6 +337,16 @@ export function BookDetailPage() {
         </button>
 
         <div className="flex items-center gap-2">
+          {primaryEbook && (
+            <button
+              type="button"
+              onClick={() => navigate(`/read/${primaryEbook.id}`)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-xs transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              {primaryPct > 0 && primaryPct < 100 ? `Continuar (${primaryPct}%)` : 'Leer'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setEditing(true)}

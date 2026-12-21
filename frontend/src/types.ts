@@ -65,6 +65,27 @@ export interface EbookProgress {
   updated_at?: string | null;
 }
 
+export interface EbookBookmark {
+  id: number;
+  ebook_id: number;
+  cfi: string;
+  label: string;
+  progress: number;
+  created_at?: string | null;
+}
+
+export interface ContinueReadingItem {
+  ebook_id: number;
+  book_id: number;
+  title: string;
+  authors: string[];
+  cover_path?: string | null;
+  format: string;
+  progress: number;
+  chapter_title?: string | null;
+  updated_at?: string | null;
+}
+
 export interface EbookItem {
   id: number;
   book_id: number;

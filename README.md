@@ -1,6 +1,22 @@
 # Librería Digital (`Home-Library`)
 
-Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único contenedor Docker (`arm64` / `amd64`) para catalogar y gestionar la biblioteca física del hogar.
+Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único contenedor Docker (`arm64` / `amd64`) para catalogar y gestionar la biblioteca física y digital del hogar.
+
+---
+
+## Capturas de pantalla
+
+| Catálogo principal y *Seguir leyendo* | Ficha de libro (físico + digital) |
+| :---: | :---: |
+| ![Catálogo principal](docs/screenshots/catalog-desktop.png) | ![Ficha de libro](docs/screenshots/book-detail.png) |
+
+| Lector integrado (EPUB / PDF) | Búsqueda global (`Ctrl/Cmd+K`) |
+| :---: | :---: |
+| ![Lector integrado](docs/screenshots/reader.png) | ![Búsqueda global](docs/screenshots/global-search.png) |
+
+| Estanterías por habitación | Control de préstamos |
+| :---: | :---: |
+| ![Estanterías](docs/screenshots/shelves.png) | ![Préstamos activos](docs/screenshots/loans.png) |
 
 ---
 

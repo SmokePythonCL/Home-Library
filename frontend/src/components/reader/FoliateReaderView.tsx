@@ -9,6 +9,7 @@ import {
   READER_THEMES,
   type ReaderPrefs,
   type ReaderProgressUpdate,
+  type ReaderSearchResult,
   type ReaderTocItem,
 } from './types';
 
@@ -17,6 +18,7 @@ export interface FoliateReaderHandle {
   next: () => void;
   goToTarget: (target: string) => void;
   goToFraction: (fraction: number) => void;
+  search: (query: string) => Promise<ReaderSearchResult[]>;
 }
 
 interface FoliateReaderViewProps {
@@ -52,6 +54,7 @@ function buildThemeCss(prefs: ReaderPrefs): string {
   return `
     html {
       color-scheme: ${prefs.theme === 'dark' ? 'dark' : 'light'};
+      --theme-bg-color: ${palette.bg};
     }
     html, body {
       background: ${palette.bg} !important;
@@ -71,6 +74,11 @@ function buildThemeCss(prefs: ReaderPrefs): string {
       height: auto !important;
     }
   `;
+}
+
+function formatExcerpt(ex?: { pre?: string; match?: string; post?: string }): string {
+  if (!ex) return '';
+  return `${ex.pre || ''}${ex.match || ''}${ex.post || ''}`.replace(/\s+/g, ' ').trim();
 }
 
 export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderViewProps>(
@@ -99,15 +107,55 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
       goToFraction: (fraction: number) => {
         void viewRef.current?.goToFraction(fraction);
       },
+      search: async (query: string) => {
+        const view = viewRef.current;
+        const clean = query.trim();
+        if (!view?.search || !clean) return [];
+        const results: ReaderSearchResult[] = [];
+        try {
+          for await (const item of view.search({ query: clean })) {
+            if (item.subitems?.length) {
+              for (const sub of item.subitems) {
+                if (sub.cfi) {
+                  results.push({
+                    cfi: sub.cfi,
+                    excerpt: formatExcerpt(sub.excerpt) || clean,
+                    chapter: item.label?.trim(),
+                  });
+                  if (results.length >= 60) return results;
+                }
+              }
+            } else if (item.cfi) {
+              results.push({
+                cfi: item.cfi,
+                excerpt: formatExcerpt(item.excerpt) || clean,
+                chapter: item.label?.trim(),
+              });
+              if (results.length >= 60) return results;
+            }
+          }
+        } catch {
+          // ignore search abort
+        }
+        return results;
+      },
     }));
 
     const applyPrefs = (view: FoliateViewElement, p: ReaderPrefs) => {
+      const palette = READER_THEMES[p.theme];
+      view.style.backgroundColor = palette.bg;
       if (!view.renderer) return;
+      view.renderer.style.backgroundColor = palette.bg;
       if (!view.isFixedLayout) {
         view.renderer.setAttribute('flow', p.flow);
-        view.renderer.setAttribute('max-inline-size', '720px');
-        view.renderer.setAttribute('max-column-count', p.flow === 'paginated' ? '2' : '1');
-        view.renderer.setAttribute('gap', '6%');
+        // Full-width layout with no artificial 720px white sidebars
+        view.renderer.setAttribute('max-inline-size', '9999px');
+        view.renderer.setAttribute(
+          'max-column-count',
+          p.flow === 'paginated' && p.orientation === 'horizontal' ? '2' : '1'
+        );
+        view.renderer.setAttribute('margin', '12px');
+        view.renderer.setAttribute('gap', '3%');
         view.renderer.setStyles?.(buildThemeCss(p));
       }
     };
@@ -121,6 +169,7 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
       view.style.width = '100%';
       view.style.height = '100%';
       view.style.display = 'block';
+      view.style.backgroundColor = READER_THEMES[prefsRef.current.theme].bg;
       container.innerHTML = '';
       container.appendChild(view);
       viewRef.current = view;
@@ -130,7 +179,8 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
         if (!detail) return;
         callbacksRef.current.onRelocate({
           cfi: detail.cfi ?? null,
-          progress: typeof detail.fraction === 'number' ? Math.min(1, Math.max(0, detail.fraction)) : 0,
+          progress:
+            typeof detail.fraction === 'number' ? Math.min(1, Math.max(0, detail.fraction)) : 0,
           chapterTitle: detail.tocItem?.label?.trim() || null,
         });
       };
@@ -154,7 +204,11 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
           if (te.changedTouches.length !== 1) return;
           const dx = te.changedTouches[0].clientX - touchStartX;
           const dy = te.changedTouches[0].clientY - touchStartY;
-          if (prefsRef.current.flow === 'paginated' && Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (
+            prefsRef.current.flow === 'paginated' &&
+            Math.abs(dx) > 45 &&
+            Math.abs(dx) > Math.abs(dy) * 1.4
+          ) {
             if (dx < 0) void view.next();
             else void view.prev();
           }
@@ -201,6 +255,8 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
             showTextStart: !initialCfi,
           });
           if (cancelled) return;
+          // Re-apply styles after initial section loads so --theme-bg-color repaints Shadow DOM
+          applyPrefs(view, prefsRef.current);
           callbacksRef.current.onReady(flattenToc(view.book?.toc));
         } catch (err) {
           if (!cancelled) {
@@ -231,6 +287,13 @@ export const FoliateReaderView = forwardRef<FoliateReaderHandle, FoliateReaderVi
       }
     }, [prefs]);
 
-    return <div ref={containerRef} className="w-full h-full overflow-hidden" />;
+    const palette = READER_THEMES[prefs.theme];
+    return (
+      <div
+        ref={containerRef}
+        style={{ backgroundColor: palette.bg }}
+        className="w-full h-full overflow-hidden"
+      />
+    );
   }
 );

@@ -1,19 +1,29 @@
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 export type ReaderFont = 'serif' | 'sans';
 export type ReaderFlow = 'paginated' | 'scrolled';
+export type ReaderOrientation = 'vertical' | 'horizontal';
+export type PdfFitMode = 'width' | 'page';
 
 export interface ReaderPrefs {
   theme: ReaderTheme;
   font: ReaderFont;
   fontSize: number; // percentage for foliate (85..160)
   pdfZoom: number; // scale multiplier for PDF (0.75..2.0)
+  pdfFit: PdfFitMode;
   flow: ReaderFlow;
+  orientation: ReaderOrientation;
 }
 
 export interface ReaderTocItem {
   label: string;
   target: string;
   level: number;
+}
+
+export interface ReaderSearchResult {
+  cfi: string;
+  excerpt: string;
+  chapter?: string;
 }
 
 export interface ReaderProgressUpdate {
@@ -59,7 +69,9 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   font: 'serif',
   fontSize: 105,
   pdfZoom: 1.0,
+  pdfFit: 'width',
   flow: 'paginated',
+  orientation: 'vertical',
 };
 
 export function loadReaderPrefs(): ReaderPrefs {
@@ -78,7 +90,9 @@ export function loadReaderPrefs(): ReaderPrefs {
         typeof parsed.pdfZoom === 'number'
           ? Math.min(2.0, Math.max(0.75, parsed.pdfZoom))
           : DEFAULT_PREFS.pdfZoom,
+      pdfFit: parsed.pdfFit === 'page' ? 'page' : 'width',
       flow: parsed.flow === 'scrolled' ? 'scrolled' : 'paginated',
+      orientation: parsed.orientation === 'horizontal' ? 'horizontal' : 'vertical',
     };
   } catch {
     return DEFAULT_PREFS;

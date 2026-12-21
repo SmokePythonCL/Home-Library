@@ -16,6 +16,7 @@ export interface PdfReaderHandle {
   next: () => void;
   goToTarget: (target: string) => void;
   goToFraction: (fraction: number) => void;
+  goToPage: (page: number) => void;
 }
 
 interface PdfReaderViewProps {
@@ -24,6 +25,7 @@ interface PdfReaderViewProps {
   prefs: ReaderPrefs;
   onReady: (toc: ReaderTocItem[]) => void;
   onRelocate: (update: ReaderProgressUpdate) => void;
+  onPageInfo?: (currentPage: number, totalPages: number) => void;
   onToggleChrome: () => void;
   onError: (message: string) => void;
 }
@@ -35,18 +37,20 @@ function parseInitialPage(cfi: string | null): number {
 }
 
 export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(function PdfReaderView(
-  { file, initialCfi, prefs, onReady, onRelocate, onToggleChrome, onError },
+  { file, initialCfi, prefs, onReady, onRelocate, onPageInfo, onToggleChrome, onError },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [numPages, setNumPages] = useState(0);
   const [pageNum, setPageNum] = useState(() => parseInitialPage(initialCfi));
+  const [viewportTick, setViewportTick] = useState(0);
 
-  const callbacksRef = useRef({ onReady, onRelocate, onToggleChrome, onError });
-  callbacksRef.current = { onReady, onRelocate, onToggleChrome, onError };
+  const callbacksRef = useRef({ onReady, onRelocate, onPageInfo, onToggleChrome, onError });
+  callbacksRef.current = { onReady, onRelocate, onPageInfo, onToggleChrome, onError };
 
   const goToPage = useCallback(
     (targetPage: number) => {
@@ -72,9 +76,17 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
         const p = Math.max(1, Math.min(numPages, Math.round(fraction * (numPages - 1)) + 1));
         goToPage(p);
       },
+      goToPage,
     }),
     [goToPage, numPages, pageNum]
   );
+
+  // Re-render on window resize / orientation change
+  useEffect(() => {
+    const onResize = () => setViewportTick((t) => t + 1);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Load PDF document and outline
   useEffect(() => {
@@ -96,7 +108,6 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
         const startPage = Math.min(doc.numPages, parseInitialPage(initialCfi));
         setPageNum(startPage);
 
-        // Build TOC from PDF outline if available
         const toc: ReaderTocItem[] = [];
         try {
           const outline = await doc.getOutline();
@@ -167,8 +178,12 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
         const page = await doc.getPage(pageNum);
         if (cancelled) return;
         const baseViewport = page.getViewport({ scale: 1 });
-        const availW = Math.max(280, container.clientWidth - 24);
-        const fitScale = Math.min(availW / baseViewport.width, 2.2);
+        const availW = Math.max(280, container.clientWidth - 8);
+        const availH = Math.max(280, container.clientHeight - 16);
+        const widthScale = availW / baseViewport.width;
+        const heightScale = availH / baseViewport.height;
+        const fitScale =
+          prefs.pdfFit === 'page' ? Math.min(widthScale, heightScale) : Math.min(widthScale, 2.5);
         const cssScale = fitScale * prefs.pdfZoom;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -185,6 +200,7 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
         await renderTask.promise;
         if (!cancelled) {
           container.scrollTop = 0;
+          callbacksRef.current.onPageInfo?.(pageNum, numPages);
           callbacksRef.current.onRelocate({
             cfi: `page:${pageNum}`,
             progress: numPages > 1 ? (pageNum - 1) / (numPages - 1) : 1,
@@ -200,7 +216,7 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pageNum, numPages, prefs.pdfZoom]);
+  }, [pageNum, numPages, prefs.pdfZoom, prefs.pdfFit, prefs.orientation, viewportTick]);
 
   const palette = READER_THEMES[prefs.theme];
   const canvasFilter =
@@ -214,6 +230,22 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
     <div
       ref={containerRef}
       style={{ backgroundColor: palette.bg }}
+      onTouchStart={(e) => {
+        if (e.touches.length === 1) {
+          touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        if (!start || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - start.x;
+        const dy = e.changedTouches[0].clientY - start.y;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < 0) goToPage(pageNum + 1);
+          else goToPage(pageNum - 1);
+        }
+      }}
       onClick={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();
         const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
@@ -221,12 +253,12 @@ export const PdfReaderView = forwardRef<PdfReaderHandle, PdfReaderViewProps>(fun
         else if (ratio > 0.8) goToPage(pageNum + 1);
         else onToggleChrome();
       }}
-      className="w-full h-full overflow-auto flex justify-center items-start py-14 px-3 select-none"
+      className="w-full h-full overflow-auto flex justify-center items-start py-2 px-1 select-none"
     >
       <canvas
         ref={canvasRef}
         style={{ filter: canvasFilter }}
-        className="shadow-md rounded-sm max-w-none transition-[filter] duration-200"
+        className="shadow-md rounded-xs max-w-none transition-[filter] duration-200"
       />
     </div>
   );

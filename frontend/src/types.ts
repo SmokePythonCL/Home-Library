@@ -3,6 +3,7 @@ export interface User {
   username: string;
   display_name: string;
   role: 'admin' | 'member';
+  kindle_email?: string | null;
   created_at?: string;
 }
 
@@ -57,6 +58,48 @@ export interface ReadingLog {
   updated_at?: string | null;
 }
 
+export interface EbookProgress {
+  cfi?: string | null;
+  progress: number;
+  chapter_title?: string | null;
+  updated_at?: string | null;
+}
+
+export interface EbookItem {
+  id: number;
+  book_id: number;
+  format: 'epub' | 'pdf' | 'azw3' | 'mobi' | 'cbz' | 'fb2' | string;
+  original_filename: string;
+  file_size: number;
+  kindle_supported: boolean;
+  created_at?: string | null;
+  progress?: EbookProgress | null;
+}
+
+export interface EbookImportResponse {
+  action: 'created' | 'attached_existing';
+  book: Book;
+  ebook: EbookItem;
+}
+
+export interface EbookDetailResponse {
+  ebook: EbookItem;
+  book: {
+    id: number;
+    title: string;
+    subtitle?: string | null;
+    authors: string[];
+    cover_path?: string | null;
+  };
+}
+
+export interface KindleStatus {
+  smtp_configured: boolean;
+  smtp_from?: string | null;
+  max_attachment_mb: number;
+  opds_url: string;
+}
+
 export interface Book {
   id: number;
   isbn13?: string | null;
@@ -75,10 +118,13 @@ export interface Book {
   created_at?: string;
   updated_at?: string;
   copies: CopyItem[];
+  ebooks: EbookItem[];
   tags: TagItem[];
   reading?: ReadingLog | null;
   copy_count: number;
   available_count: number;
+  has_ebook: boolean;
+  digital_formats: string[];
 }
 
 export interface LoanItem {
@@ -133,6 +179,7 @@ export interface PhotoExtractResponse {
 export interface StatsResponse {
   total_books: number;
   total_copies: number;
+  total_ebooks: number;
   without_cover: number;
   active_loans: number;
   overdue_loans: number;

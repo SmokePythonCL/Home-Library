@@ -2,7 +2,12 @@ import type {
   BackupStatus,
   Book,
   CopyItem,
+  EbookDetailResponse,
+  EbookImportResponse,
+  EbookItem,
+  EbookProgress,
   GlobalSearchResponse,
+  KindleStatus,
   McpConnection,
   OAuthRequestInfo,
   IsbnLookupResponse,
@@ -76,6 +81,8 @@ export const api = {
     request<User>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   me: () => request<User>('/api/auth/me'),
+  updateMe: (body: { kindle_email?: string | null }) =>
+    request<User>('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ ok: boolean }>('/api/auth/change-password', {
       method: 'POST',
@@ -169,6 +176,38 @@ export const api = {
     }),
   deleteCopy: (bookId: number, copyId: number) =>
     request<void>(`/api/books/${bookId}/copies/${copyId}`, { method: 'DELETE' }),
+
+  // Digital books (Ebooks) & Kindle
+  importEbook: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<EbookImportResponse>('/api/ebooks/import', { method: 'POST', body: fd });
+  },
+  attachEbook: (bookId: number, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<EbookItem>(`/api/books/${bookId}/ebooks`, { method: 'POST', body: fd });
+  },
+  getEbookDetail: (ebookId: number) => request<EbookDetailResponse>(`/api/ebooks/${ebookId}`),
+  deleteEbook: (ebookId: number) => request<void>(`/api/ebooks/${ebookId}`, { method: 'DELETE' }),
+  getEbookProgress: (ebookId: number) => request<EbookProgress>(`/api/ebooks/${ebookId}/progress`),
+  saveEbookProgress: (
+    ebookId: number,
+    body: { cfi?: string | null; progress: number; chapter_title?: string | null }
+  ) =>
+    request<EbookProgress>(`/api/ebooks/${ebookId}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  sendToKindle: (ebookId: number, targetEmail?: string | null) =>
+    request<{ ok: boolean; sent_to: string; filename: string }>(
+      `/api/ebooks/${ebookId}/send-kindle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ target_email: targetEmail || null }),
+      }
+    ),
+  kindleStatus: () => request<KindleStatus>('/api/system/kindle-status'),
 
   // Reading
   upsertReading: (bookId: number, body: Record<string, unknown>) =>

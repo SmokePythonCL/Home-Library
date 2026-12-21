@@ -24,6 +24,11 @@ export function BookCard({
   onQuickReadingChange,
 }: BookCardProps) {
   const loanedCount = book.copy_count - book.available_count;
+  const maxProgress = book.ebooks.reduce(
+    (acc, eb) => Math.max(acc, eb.progress?.progress ?? 0),
+    0
+  );
+  const progressPct = Math.round(maxProgress * 100);
 
   const handleCardClick = (e: React.MouseEvent) => {
     if (selectionMode && onToggleSelect) {
@@ -72,9 +77,22 @@ export function BookCard({
             {book.authors.length ? book.authors.join(', ') : 'Autor desconocido'}
           </p>
           <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
-            <span className="px-2 py-0.5 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)]">
-              {book.copy_count} {book.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
-            </span>
+            {book.copy_count > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--surface-elevated)] border border-[var(--border)]">
+                {book.copy_count} {book.copy_count === 1 ? 'ejemplar' : 'ejemplares'}
+              </span>
+            )}
+            {book.digital_formats.map((fmt) => (
+              <span
+                key={fmt}
+                className="px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] font-semibold uppercase tracking-wide"
+              >
+                {fmt}
+              </span>
+            ))}
+            {progressPct > 0 && progressPct < 100 && (
+              <span className="text-[var(--ink-muted)] font-medium">{progressPct}% leído</span>
+            )}
             {loanedCount > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] font-medium">
                 {loanedCount} prestado{loanedCount > 1 ? 's' : ''}
@@ -185,6 +203,23 @@ export function BookCard({
             Leído
           </span>
         )}
+        {book.digital_formats.length > 0 && (
+          <div className="absolute bottom-2 left-2 flex items-center gap-1">
+            {book.digital_formats.slice(0, 2).map((fmt) => (
+              <span
+                key={fmt}
+                className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded-md bg-black/70 text-white backdrop-blur-xs"
+              >
+                {fmt}
+              </span>
+            ))}
+            {book.digital_formats.length > 2 && (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/70 text-white">
+                +{book.digital_formats.length - 2}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="p-3 flex-1 flex flex-col justify-between">
@@ -199,7 +234,11 @@ export function BookCard({
 
         <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--border)]/60 text-[11px] text-[var(--ink-muted)]">
           <span>
-            {book.copy_count} {book.copy_count === 1 ? 'ejemplar' : 'ej.'}
+            {book.copy_count > 0
+              ? `${book.copy_count} ${book.copy_count === 1 ? 'ejemplar' : 'ej.'}`
+              : progressPct > 0
+                ? `${progressPct}% leído`
+                : 'Digital'}
           </span>
           {book.reading?.rating ? (
             <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-medium">

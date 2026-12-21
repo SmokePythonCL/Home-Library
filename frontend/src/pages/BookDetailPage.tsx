@@ -4,21 +4,34 @@ import {
   ArrowLeft,
   BookOpen,
   Camera,
+  Download,
   Edit3,
+  FileUp,
   HandHeart,
   Link2,
   Loader2,
   Plus,
   RotateCcw,
+  Send,
   Sparkles,
   Star,
+  Tablet,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import BookAssistant from '../components/BookAssistant';
-import type { AssistField, Book, BookDraft, CopyItem, LocationItem, TagItem } from '../types';
+import type {
+  AssistField,
+  Book,
+  BookDraft,
+  CopyItem,
+  KindleStatus,
+  LocationItem,
+  TagItem,
+} from '../types';
 
 // Genres are tags on this page, so the assistant does not touch categories here.
 const DETAIL_ASSIST_FIELDS: AssistField[] = [
@@ -37,11 +50,17 @@ const DETAIL_ASSIST_FIELDS: AssistField[] = [
 export function BookDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const bookId = Number(id);
 
   const [book, setBook] = useState<Book | null>(null);
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [allTags, setAllTags] = useState<TagItem[]>([]);
+  const [kindleStatus, setKindleStatus] = useState<KindleStatus | null>(null);
+  const [uploadingEbook, setUploadingEbook] = useState(false);
+  const [ebookError, setEbookError] = useState<string | null>(null);
+  const [sendingKindleId, setSendingKindleId] = useState<number | null>(null);
+  const [kindleNotice, setKindleNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Reading log form
@@ -88,14 +107,16 @@ export function BookDetailPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [b, locs, tgs] = await Promise.all([
+      const [b, locs, tgs, ks] = await Promise.all([
         api.getBook(bookId),
         api.listLocations(),
         api.listTags(),
+        api.kindleStatus().catch(() => null),
       ]);
       setBook(b);
       setLocations(locs);
       setAllTags(tgs);
+      setKindleStatus(ks);
       if (b.reading) {
         setRStatus(b.reading.status);
         setRRating(b.reading.rating || 0);
@@ -236,9 +257,47 @@ export function BookDetailPage() {
   };
 
   const handleDeleteBook = async () => {
-    if (!window.confirm('¿Eliminar este libro y todos sus ejemplares?')) return;
+    if (!window.confirm('¿Eliminar este libro, sus ejemplares y archivos digitales?')) return;
     await api.deleteBook(bookId);
     navigate('/');
+  };
+
+  const handleAttachEbook = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingEbook(true);
+    setEbookError(null);
+    setKindleNotice(null);
+    try {
+      await api.attachEbook(bookId, file);
+      await load();
+    } catch (err) {
+      setEbookError(err instanceof Error ? err.message : 'Error al subir archivo digital');
+    } finally {
+      setUploadingEbook(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteEbook = async (ebookId: number) => {
+    if (!window.confirm('¿Eliminar este archivo digital de la biblioteca?')) return;
+    setEbookError(null);
+    await api.deleteEbook(ebookId);
+    await load();
+  };
+
+  const handleSendToKindle = async (ebookId: number) => {
+    setSendingKindleId(ebookId);
+    setEbookError(null);
+    setKindleNotice(null);
+    try {
+      const res = await api.sendToKindle(ebookId);
+      setKindleNotice(`Enviado a ${res.sent_to}`);
+    } catch (err) {
+      setEbookError(err instanceof Error ? err.message : 'Error al enviar a Kindle');
+    } finally {
+      setSendingKindleId(null);
+    }
   };
 
   if (loading) {
@@ -450,11 +509,138 @@ export function BookDetailPage() {
         </div>
       </div>
 
+      {/* Digital Files (Ebooks) */}
+      <section className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-serif-editorial text-xl font-semibold flex items-center gap-2">
+            <Tablet className="w-5 h-5 text-[var(--accent)]" />
+            Archivos digitales ({book.ebooks.length})
+          </h2>
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium cursor-pointer">
+            {uploadingEbook ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+            ) : (
+              <FileUp className="w-3.5 h-3.5 text-[var(--accent)]" />
+            )}
+            <span>{uploadingEbook ? 'Subiendo...' : 'Adjuntar archivo'}</span>
+            <input
+              type="file"
+              accept=".epub,.pdf,.azw3,.mobi,.cbz,.fb2"
+              disabled={uploadingEbook}
+              onChange={handleAttachEbook}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {ebookError && <p className="text-xs text-red-500">{ebookError}</p>}
+        {kindleNotice && <p className="text-xs text-[var(--sage)] font-medium">{kindleNotice}</p>}
+
+        {book.ebooks.length === 0 ? (
+          <p className="text-xs text-[var(--ink-muted)]">
+            Sin archivos digitales adjuntos. Puedes subir EPUB, PDF, AZW3, MOBI, CBZ o FB2 para
+            leerlo aquí, descargarlo por OPDS o enviarlo a tu Kindle.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {book.ebooks.map((eb) => {
+              const pct = Math.round((eb.progress?.progress ?? 0) * 100);
+              const sizeMb = (eb.file_size / (1024 * 1024)).toFixed(2);
+              const canSendKindle =
+                eb.kindle_supported && Boolean(kindleStatus?.smtp_configured && user?.kindle_email);
+              const kindleHint = !eb.kindle_supported
+                ? `Amazon Send-to-Kindle solo acepta EPUB y PDF (${eb.format.toUpperCase()} disponible por OPDS/descarga)`
+                : !kindleStatus?.smtp_configured
+                  ? 'Configura SMTP en .env para enviar a Kindle'
+                  : !user?.kindle_email
+                    ? 'Configura tu correo @kindle.com en Ajustes'
+                    : `Enviar a ${user.kindle_email}`;
+
+              return (
+                <div
+                  key={eb.id}
+                  className="p-3.5 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--border)] space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
+                          {eb.format}
+                        </span>
+                        <span className="text-sm font-medium truncate">{eb.original_filename}</span>
+                        <span className="text-xs text-[var(--ink-muted)]">· {sizeMb} MB</span>
+                      </div>
+                      {pct > 0 && (
+                        <div className="flex items-center gap-2 max-w-xs">
+                          <div className="flex-1 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--accent)] rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] text-[var(--ink-muted)] shrink-0">
+                            {pct}%{eb.progress?.chapter_title ? ` · ${eb.progress.chapter_title}` : ''}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/read/${eb.id}`)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        {pct > 0 && pct < 100 ? `Continuar (${pct}%)` : 'Leer'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canSendKindle || sendingKindleId === eb.id}
+                        onClick={() => handleSendToKindle(eb.id)}
+                        title={kindleHint}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {sendingKindleId === eb.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        )}
+                        Kindle
+                      </button>
+
+                      <a
+                        href={`/api/ebooks/${eb.id}/file`}
+                        download
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Descargar
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteEbook(eb.id)}
+                        className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-500"
+                        title="Eliminar archivo digital"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Copies & Loans */}
       <section className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-serif-editorial text-xl font-semibold">
-            Ejemplares ({book.copies.length})
+            Ejemplares físicos ({book.copies.length})
           </h2>
           <button
             type="button"
@@ -464,6 +650,12 @@ export function BookDetailPage() {
             <Plus className="w-3.5 h-3.5" /> +1 Ejemplar
           </button>
         </div>
+
+        {book.copies.length === 0 && (
+          <p className="text-xs text-[var(--ink-muted)]">
+            Libro solo digital. Si también tienes un ejemplar físico, pulsa «+1 Ejemplar».
+          </p>
+        )}
 
         <div className="space-y-2.5">
           {book.copies.map((copy) => (
@@ -550,7 +742,7 @@ export function BookDetailPage() {
                     </button>
                   )}
 
-                  {book.copies.length > 1 && (
+                  {(book.copies.length > 1 || book.has_ebook) && (
                     <button
                       type="button"
                       onClick={() => handleDeleteCopy(copy.id)}

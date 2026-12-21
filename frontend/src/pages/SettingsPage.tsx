@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { engineDescription } from '../visionEngines';
+import { KindleOpdsSection } from '../components/KindleOpdsSection';
 import { McpConnectionsSection } from '../components/McpConnectionsSection';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -205,6 +206,8 @@ export function SettingsPage() {
         </section>
       )}
 
+      <KindleOpdsSection />
+
       <McpConnectionsSection />
 
       {/* Admin: Weekly Backup */}
@@ -216,7 +219,9 @@ export function SettingsPage() {
           <p className="text-xs text-[var(--ink-muted)]">
             Cada 7 días se genera un archivo <code>library-backup-latest.zip</code> con la base de
             datos y todas las portadas, reemplazando automáticamente al respaldo anterior para no
-            acumular espacio.
+            acumular espacio. Los archivos digitales en <code>/data/ebooks</code> se conservan en el
+            volumen persistente pero no se incluyen en este <code>.zip</code> para mantenerlo
+            liviano.
           </p>
 
           <div className="text-sm space-y-1">

@@ -19,11 +19,13 @@ import type { Book, LocationItem, StatsResponse, TagItem } from '../types';
 const MONTH_LABELS = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
 export function CatalogPage() {
-  // The URL owns these three: global search and the shelves page link here with them.
+  // The URL owns these: global search, shelves, and format filter link here with them.
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const locationId = searchParams.get('location_id') || '';
   const tagId = searchParams.get('tag_id') || '';
+  const formatFilter = (searchParams.get('format') || '') as '' | 'physical' | 'digital';
+  const ebookFormat = searchParams.get('ebook_format') || '';
   const updateParams = (changes: Record<string, string>) =>
     setSearchParams(
       (prev) => {
@@ -68,6 +70,8 @@ export function CatalogPage() {
       q,
       location_id: locationId ? Number(locationId) : undefined,
       tag_id: tagId ? Number(tagId) : undefined,
+      format: formatFilter || undefined,
+      ebook_format: ebookFormat || undefined,
       reading_status: readingStatus || undefined,
       loaned_only: loanedOnly,
       without_cover: withoutCover,
@@ -102,7 +106,7 @@ export function CatalogPage() {
     return () => {
       cancelled = true;
     };
-  }, [q, locationId, tagId, readingStatus, loanedOnly, withoutCover, sort]);
+  }, [q, locationId, tagId, formatFilter, ebookFormat, readingStatus, loanedOnly, withoutCover, sort]);
 
   const handleLoadMore = async () => {
     setLoadingMore(true);
@@ -172,6 +176,7 @@ export function CatalogPage() {
   const activeFiltersCount =
     (locationId ? 1 : 0) +
     (tagId ? 1 : 0) +
+    (ebookFormat ? 1 : 0) +
     (readingStatus ? 1 : 0) +
     (loanedOnly ? 1 : 0) +
     (withoutCover ? 1 : 0);
@@ -188,27 +193,16 @@ export function CatalogPage() {
           <h2 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">Catálogo</h2>
           {stats && (
             <p className="text-xs sm:text-sm text-[var(--ink-muted)] mt-0.5">
-              {stats.total_books} libros · {stats.total_copies} ejemplares · {stats.active_loans}{' '}
-              prestados · {stats.read_this_year} leídos este año
+              {stats.total_books} libros · {stats.total_copies} ejemplares
+              {stats.total_ebooks > 0 ? ` · ${stats.total_ebooks} digitales` : ''} ·{' '}
+              {stats.active_loans} prestados · {stats.read_this_year} leídos este año
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setStatsOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
-              statsOpen
-                ? 'bg-[var(--sage-soft)] border-[var(--sage)] text-[var(--sage)]'
-                : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>Mi lectura</span>
-          </button>
+        <div className="hidden sm:flex items-center gap-2">
           <Link
             to="/scan"
-            className="hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium shadow-sm transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" />
             Agregar libro
@@ -345,78 +339,133 @@ export function CatalogPage() {
         </div>
       )}
 
-      {/* Sort + View controls */}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={sort}
-          onChange={(e) =>
-            setSort(e.target.value as 'recent' | 'title_asc' | 'author_asc' | 'year_desc')
-          }
-          className="px-3 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs sm:text-sm"
-          title="Ordenar catálogo"
-        >
-          <option value="recent">Más recientes</option>
-          <option value="title_asc">Título A–Z</option>
-          <option value="author_asc">Autor A–Z</option>
-          <option value="year_desc">Año (más nuevo)</option>
-        </select>
+      {/* Sort + Reading + View controls (mobile: Sort & Mi lectura on row 1, rest below) */}
+      <div className="space-y-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+          {/* Row 1 on mobile: Sort + Mi lectura side by side */}
+          <div className="grid grid-cols-2 sm:flex items-center gap-2">
+            <select
+              value={sort}
+              onChange={(e) =>
+                setSort(e.target.value as 'recent' | 'title_asc' | 'author_asc' | 'year_desc')
+              }
+              className="w-full sm:w-auto px-3 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs sm:text-sm"
+              title="Ordenar catálogo"
+            >
+              <option value="recent">Más recientes</option>
+              <option value="title_asc">Título A–Z</option>
+              <option value="author_asc">Autor A–Z</option>
+              <option value="year_desc">Año (más nuevo)</option>
+            </select>
 
-        <button
-          type="button"
-          onClick={() => setFiltersOpen((v) => !v)}
-          className={`relative px-3.5 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 transition-colors ${
-            filtersOpen || activeFiltersCount > 0
-              ? 'bg-[var(--accent)]/10 border-[var(--accent)] text-[var(--accent)]'
-              : 'bg-[var(--surface)] border-[var(--border)]'
-          }`}
-        >
-          <SlidersHorizontal className="w-4 h-4" />
-          <span className="hidden sm:inline">Filtros</span>
-          {activeFiltersCount > 0 && (
-            <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px]">
-              {activeFiltersCount}
-            </span>
-          )}
-        </button>
+            <button
+              type="button"
+              onClick={() => setStatsOpen((v) => !v)}
+              className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                statsOpen
+                  ? 'bg-[var(--sage-soft)] border-[var(--sage)] text-[var(--sage)]'
+                  : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span>Mi lectura</span>
+            </button>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectionMode((v) => !v);
-            setSelectedIds([]);
-          }}
-          className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
-            selectionMode
-              ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-              : 'bg-[var(--surface)] border-[var(--border)]'
-          }`}
-          title="Selección en lote"
-        >
-          <CheckSquare className="w-4 h-4" />
-          <span className="hidden sm:inline">Lote</span>
-        </button>
+          {/* Row 2 on mobile: Filters, Batch, View mode */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`relative flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+                filtersOpen || activeFiltersCount > 0
+                  ? 'bg-[var(--accent)]/10 border-[var(--accent)] text-[var(--accent)]'
+                  : 'bg-[var(--surface)] border-[var(--border)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Filtros</span>
+              {activeFiltersCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px]">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </button>
 
-        <div className="flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            className={`p-2 rounded-lg ${
-              viewMode === 'grid' ? 'bg-[var(--surface-elevated)] shadow-xs' : 'text-[var(--ink-muted)]'
-            }`}
-            title="Vista grilla"
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`p-2 rounded-lg ${
-              viewMode === 'list' ? 'bg-[var(--surface-elevated)] shadow-xs' : 'text-[var(--ink-muted)]'
-            }`}
-            title="Vista lista"
-          >
-            <List className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectionMode((v) => !v);
+                setSelectedIds([]);
+              }}
+              className={`flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+                selectionMode
+                  ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                  : 'bg-[var(--surface)] border-[var(--border)]'
+              }`}
+              title="Selección en lote"
+            >
+              <CheckSquare className="w-4 h-4" />
+              <span>Lote</span>
+            </button>
+
+            <div className="flex shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`p-2 rounded-lg ${
+                  viewMode === 'grid'
+                    ? 'bg-[var(--surface-elevated)] shadow-xs'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+                title="Vista grilla"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`p-2 rounded-lg ${
+                  viewMode === 'list'
+                    ? 'bg-[var(--surface-elevated)] shadow-xs'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+                title="Vista lista"
+              >
+                <List className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Format quick filter: Todos / Solo físicos / Solo digitales */}
+        <div className="inline-flex w-full sm:w-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+          {[
+            { id: '', label: 'Todos' },
+            { id: 'physical', label: 'Solo físicos' },
+            { id: 'digital', label: 'Solo digitales' },
+          ].map((opt) => {
+            const active = formatFilter === opt.id;
+            return (
+              <button
+                key={opt.id || 'all'}
+                type="button"
+                onClick={() =>
+                  updateParams({
+                    format: opt.id,
+                    ebook_format: opt.id === 'physical' ? '' : ebookFormat,
+                  })
+                }
+                className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-[var(--accent)] text-white shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -461,7 +510,21 @@ export function CatalogPage() {
             <option value="abandoned">Abandonado</option>
           </select>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <select
+            value={ebookFormat}
+            onChange={(e) => updateParams({ ebook_format: e.target.value })}
+            className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
+          >
+            <option value="">Cualquier formato digital</option>
+            <option value="epub">EPUB</option>
+            <option value="pdf">PDF</option>
+            <option value="azw3">AZW3</option>
+            <option value="mobi">MOBI</option>
+            <option value="cbz">CBZ</option>
+            <option value="fb2">FB2</option>
+          </select>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-3">
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer">
                 <input
@@ -482,11 +545,11 @@ export function CatalogPage() {
                 Sin portada
               </label>
             </div>
-            {activeFiltersCount > 0 && (
+            {(activeFiltersCount > 0 || formatFilter) && (
               <button
                 type="button"
                 onClick={() => {
-                  updateParams({ location_id: '', tag_id: '' });
+                  updateParams({ location_id: '', tag_id: '', format: '', ebook_format: '' });
                   setReadingStatus('');
                   setLoanedOnly(false);
                   setWithoutCover(false);

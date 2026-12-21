@@ -54,6 +54,8 @@ def _book_summary(book: BookOut) -> dict[str, Any]:
         "isbn13": book.isbn13,
         "copies": book.copy_count,
         "available": book.available_count,
+        "has_ebook": book.has_ebook,
+        "digital_formats": book.digital_formats,
         "locations": sorted({c.location_name for c in book.copies if c.location_name}),
         "tags": [t.name for t in book.tags],
         "my_reading_status": book.reading.status if book.reading else None,
@@ -86,6 +88,14 @@ class SearchBooksArgs(ToolArgs):
         default=None, description="Estado de lectura del usuario conectado."
     )
     loaned_only: bool = Field(default=False, description="Solo libros con un ejemplar prestado.")
+    format: Literal["physical", "digital"] | None = Field(
+        default=None,
+        description="Filtrar por formato: 'physical' (con ejemplares físicos) o 'digital' (con archivo digital).",
+    )
+    ebook_format: str | None = Field(
+        default=None,
+        description="Filtrar por extensión digital específica (epub, pdf, azw3, mobi, cbz, fb2).",
+    )
     sort: Literal["recent", "title_asc", "author_asc", "year_desc"] = "recent"
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0)

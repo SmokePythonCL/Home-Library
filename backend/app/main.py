@@ -12,11 +12,13 @@ from app.database import init_db
 from app.routers import (
     auth,
     books,
+    ebooks,
     import_export,
     loans,
     locations,
     mcp,
     oauth,
+    opds,
     reading,
     search,
     stats,
@@ -52,6 +54,7 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 # API Routers
 app.include_router(auth.router)
 app.include_router(books.router)
+app.include_router(ebooks.router)
 app.include_router(locations.router)
 app.include_router(tags.router)
 app.include_router(reading.router)
@@ -61,6 +64,7 @@ app.include_router(stats.router)
 app.include_router(search.router)
 app.include_router(oauth.router)
 app.include_router(mcp.router)
+app.include_router(opds.router)
 
 # Serve cached local book covers
 settings.ensure_dirs()
@@ -76,7 +80,7 @@ if static_root.exists() and (static_root / "index.html").exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
-        if full_path.startswith(("api/", "covers/", ".well-known/")):
+        if full_path == "opds" or full_path.startswith(("api/", "covers/", ".well-known/", "opds/")):
             raise HTTPException(status_code=404, detail="Not found")
         candidate = static_root / full_path
         no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}

@@ -12,6 +12,7 @@ import {
   ScanBarcode,
   Search,
   Sparkles,
+  Tablet,
   Trash2,
   X,
   Zap,
@@ -21,6 +22,7 @@ import { ENGINE_LABELS, type VisionEngine } from '../visionEngines';
 import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
 import BookAssistant from '../components/BookAssistant';
+import { EbookUploadPanel } from '../components/EbookUploadPanel';
 import type { AssistField, Book, BookDraft, LocationItem, MetadataCandidate, TagItem } from '../types';
 
 // Genres are curated tags the user picks, so the assistant does not touch them.
@@ -37,7 +39,7 @@ const SCAN_ASSIST_FIELDS: AssistField[] = [
 ];
 
 
-type Tab = 'isbn' | 'photo' | 'manual';
+type Tab = 'isbn' | 'photo' | 'digital' | 'manual';
 type BookSource = 'isbn' | 'ocr' | 'vlm' | 'gemini' | 'manual';
 
 interface BurstEntry {
@@ -516,13 +518,13 @@ export function ScanPage() {
             Agregar libros
           </h2>
           <p className="text-xs sm:text-sm text-[var(--ink-muted)]">
-            Escanea el código ISBN, fotografía la portada o ingresa los datos manualmente
+            Escanea el código ISBN, fotografía la portada, sube archivos digitales o ingresa los datos manualmente
           </p>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
+      <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)]">
         <button
           type="button"
           onClick={() => setTab('isbn')}
@@ -545,8 +547,23 @@ export function ScanPage() {
           }`}
         >
           <Camera className="w-4 h-4 shrink-0" />
-          <span className="sm:hidden">Por Foto</span>
+          <span className="sm:hidden">Foto</span>
           <span className="hidden sm:inline">Foto (Sin ISBN)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('digital');
+            setFormOpen(false);
+          }}
+          className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm font-medium text-center transition-colors ${
+            tab === 'digital'
+              ? 'bg-[var(--accent)] text-white shadow-xs'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          <Tablet className="w-4 h-4 shrink-0" />
+          <span>Digital</span>
         </button>
         <button
           type="button"
@@ -565,6 +582,8 @@ export function ScanPage() {
           <span>Manual</span>
         </button>
       </div>
+
+      {tab === 'digital' && <EbookUploadPanel />}
 
       {/* Burst Mode bar (only on ISBN tab) */}
       {tab === 'isbn' && (

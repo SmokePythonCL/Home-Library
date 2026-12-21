@@ -18,7 +18,7 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        navigateFallbackDenylist: [/^\/api\//, /^\/covers\//, /^\/\.well-known\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/covers\//, /^\/\.well-known\//, /^\/opds(\/|$)/],
       },
     }),
   ],
@@ -28,6 +28,7 @@ export default defineConfig({
       '/api': apiTarget,
       '/covers': apiTarget,
       '/.well-known': apiTarget,
+      '/opds': apiTarget,
     },
   },
 });

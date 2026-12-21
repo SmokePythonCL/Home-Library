@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -14,6 +15,8 @@ import { SetupPage } from './pages/SetupPage';
 import { ShelfDetailPage } from './pages/ShelfDetailPage';
 import { ShelfPrintPage } from './pages/ShelfPrintPage';
 import { ShelvesPage } from './pages/ShelvesPage';
+
+const ReaderPage = lazy(() => import('./pages/ReaderPage'));
 
 function AppRoutes() {
   const { user, needsSetup, loading } = useAuth();
@@ -37,6 +40,20 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />
+      <Route
+        path="/read/:ebookId"
+        element={
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-sm text-[var(--ink-muted)]">
+                Abriendo lector...
+              </div>
+            }
+          >
+            <ReaderPage />
+          </Suspense>
+        }
+      />
       <Route path="*" element={<MainLayoutRoutes />} />
     </Routes>
   );

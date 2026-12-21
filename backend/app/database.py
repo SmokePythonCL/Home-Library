@@ -163,6 +163,9 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        user_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()}
+        if "kindle_email" not in user_cols:
+            await conn.execute(text("ALTER TABLE users ADD COLUMN kindle_email VARCHAR(255)"))
         for stmt in FTS_SETUP_STATEMENTS:
             await conn.execute(text(stmt))
         await seed_common_tags(conn)

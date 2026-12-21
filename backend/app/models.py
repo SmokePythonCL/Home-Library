@@ -4,6 +4,7 @@ import json
 from sqlalchemy import (
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -24,6 +25,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="member")
+    kindle_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     reading_logs: Mapped[list["ReadingLog"]] = relationship(
@@ -88,6 +90,9 @@ class Book(Base):
     )
     reading_logs: Mapped[list["ReadingLog"]] = relationship(
         back_populates="book", cascade="all, delete-orphan"
+    )
+    ebooks: Mapped[list["Ebook"]] = relationship(
+        back_populates="book", cascade="all, delete-orphan", order_by="Ebook.created_at.desc()"
     )
 
     @property
@@ -194,6 +199,51 @@ class Loan(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     copy: Mapped["Copy"] = relationship(back_populates="loans")
+
+
+class Ebook(Base):
+    __tablename__ = "ebooks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    format: Mapped[str] = mapped_column(String(16), nullable=False, default="epub")
+    storage_filename: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    uploaded_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    book: Mapped["Book"] = relationship(back_populates="ebooks")
+    progress_entries: Mapped[list["EbookProgress"]] = relationship(
+        back_populates="ebook", cascade="all, delete-orphan"
+    )
+
+
+class EbookProgress(Base):
+    __tablename__ = "ebook_progress"
+    __table_args__ = (UniqueConstraint("user_id", "ebook_id", name="uq_ebook_progress_user_ebook"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ebook_id: Mapped[int] = mapped_column(
+        ForeignKey("ebooks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    cfi: Mapped[str | None] = mapped_column(Text, nullable=True)
+    progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    chapter_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship()
+    ebook: Mapped["Ebook"] = relationship(back_populates="progress_entries")
 
 
 class OAuthClient(Base):

@@ -34,7 +34,7 @@ RUN python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()"
 COPY backend/app ./app
 COPY --from=frontend-build /frontend/dist ./static
 
-RUN mkdir -p /data/covers
+RUN mkdir -p /data/covers /data/ebooks
 
 EXPOSE 8000
 

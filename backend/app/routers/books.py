@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Book, BookTag, Copy, Location, User
+from app.models import Book, BookTag, Copy, Ebook, Location, User
 from app.schemas import (
     BookAssistRequest,
     BookAssistResponse,
@@ -28,6 +28,7 @@ from app.services.metadata import (
     search_metadata_by_text,
 )
 from app.services.catalog import BookFilters, query_books
+from app.services.ebooks import delete_ebook_file
 from app.services.book_assist import AssistUnavailable, assist_book
 from app.services.gemini import is_gemini_configured
 from app.services.oauth import rate_limiter
@@ -45,6 +46,8 @@ async def list_books(
     reading_status: str | None = Query(default=None),
     loaned_only: bool = Query(default=False),
     without_cover: bool = Query(default=False),
+    format: str | None = Query(default=None, pattern="^(physical|digital)$"),
+    ebook_format: str | None = Query(default=None),
     sort: str = Query(default="recent", pattern="^(recent|title_asc|author_asc|year_desc)$"),
     language: str | None = Query(default=None),
     author: str | None = Query(default=None),
@@ -60,6 +63,8 @@ async def list_books(
         reading_status=reading_status,
         loaned_only=loaned_only,
         without_cover=without_cover,
+        format=format,  # type: ignore[arg-type]
+        ebook_format=ebook_format,
         sort=sort,  # type: ignore[arg-type]
         language=language,
         author=author,
@@ -134,6 +139,7 @@ async def lookup_isbn(
         .options(
             selectinload(Book.copies).selectinload(Copy.location),
             selectinload(Book.copies).selectinload(Copy.loans),
+            selectinload(Book.ebooks).selectinload(Ebook.progress_entries),
             selectinload(Book.book_tags).selectinload(BookTag.tag),
             selectinload(Book.reading_logs),
         )
@@ -336,15 +342,16 @@ async def create_book(
     for tid in tag_ids_to_link:
         db.add(BookTag(book_id=book.id, tag_id=tid))
 
-    initial_copy = Copy(
-        book_id=book.id,
-        location_id=payload.location_id,
-        copy_number=1,
-        condition=payload.condition,
-        owner_name=payload.owner_name,
-        notes=payload.copy_notes,
-    )
-    db.add(initial_copy)
+    if payload.create_physical_copy:
+        initial_copy = Copy(
+            book_id=book.id,
+            location_id=payload.location_id,
+            copy_number=1,
+            condition=payload.condition,
+            owner_name=payload.owner_name,
+            notes=payload.copy_notes,
+        )
+        db.add(initial_copy)
     await db.commit()
 
     full = await load_book_full(db, book.id)
@@ -420,11 +427,18 @@ async def delete_book(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    book = await db.get(Book, book_id)
+    book = (
+        await db.execute(
+            select(Book).where(Book.id == book_id).options(selectinload(Book.ebooks))
+        )
+    ).scalar_one_or_none()
     if book is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
+    ebook_files = [eb.storage_filename for eb in book.ebooks]
     await db.delete(book)
     await db.commit()
+    for fname in ebook_files:
+        delete_ebook_file(fname)
 
 
 @router.post("/{book_id}/cover", response_model=BookOut)

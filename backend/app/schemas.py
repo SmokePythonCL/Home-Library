@@ -10,9 +10,14 @@ class UserPublic(BaseModel):
     username: str
     display_name: str
     role: Literal["admin", "member"]
+    kindle_email: str | None = None
     created_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class UserPreferencesUpdate(BaseModel):
+    kindle_email: str | None = Field(default=None, max_length=255)
 
 
 class SetupRequest(BaseModel):
@@ -201,6 +206,54 @@ class ReadingLogOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# --- Ebooks & Kindle ---
+EbookFormat = Literal["epub", "pdf", "azw3", "mobi", "cbz", "fb2"]
+KINDLE_SUPPORTED_FORMATS = {"epub", "pdf"}
+
+
+class EbookProgressUpsert(BaseModel):
+    cfi: str | None = Field(default=None, max_length=2000)
+    progress: float = Field(default=0.0, ge=0.0, le=1.0)
+    chapter_title: str | None = Field(default=None, max_length=300)
+
+
+class EbookProgressOut(BaseModel):
+    cfi: str | None = None
+    progress: float = 0.0
+    chapter_title: str | None = None
+    updated_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class EbookOut(BaseModel):
+    id: int
+    book_id: int
+    format: str
+    original_filename: str
+    file_size: int
+    kindle_supported: bool = False
+    created_at: datetime | None = None
+    progress: EbookProgressOut | None = None
+
+
+class SendKindleRequest(BaseModel):
+    target_email: str | None = Field(default=None, max_length=255)
+
+
+class SendKindleResponse(BaseModel):
+    ok: bool = True
+    sent_to: str
+    filename: str
+
+
+class KindleStatusResponse(BaseModel):
+    smtp_configured: bool
+    smtp_from: str | None = None
+    max_attachment_mb: int
+    opds_url: str
+
+
 # --- Books ---
 class BookCreate(BaseModel):
     isbn13: str | None = None
@@ -216,9 +269,10 @@ class BookCreate(BaseModel):
     categories: list[str] = Field(default_factory=list)
     cover_url: str | None = None
     cover_path: str | None = None
-    source: Literal["isbn", "ocr", "vlm", "gemini", "excel", "manual"] = "manual"
+    source: Literal["isbn", "ocr", "vlm", "gemini", "excel", "ebook", "manual"] = "manual"
     tag_ids: list[int] = Field(default_factory=list)
     auto_tags: bool = True
+    create_physical_copy: bool = True
     # Initial copy options
     location_id: int | None = None
     condition: Literal["nuevo", "bueno", "usado", "danado"] = "bueno"
@@ -260,10 +314,19 @@ class BookOut(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     copies: list[CopyOut] = Field(default_factory=list)
+    ebooks: list[EbookOut] = Field(default_factory=list)
     tags: list[TagOut] = Field(default_factory=list)
     reading: ReadingLogOut | None = None
     copy_count: int = 0
     available_count: int = 0
+    has_ebook: bool = False
+    digital_formats: list[str] = Field(default_factory=list)
+
+
+class EbookImportResponse(BaseModel):
+    action: Literal["created", "attached_existing"]
+    book: BookOut
+    ebook: EbookOut
 
 
 # --- Metadata / OCR ---

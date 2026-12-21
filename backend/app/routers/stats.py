@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,9 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user, require_admin
 from app.config import settings
 from app.database import get_db
-from app.models import Book, Copy, Loan, Location, ReadingLog, User
+from app.models import Book, Copy, Ebook, Loan, Location, ReadingLog, User
+from app.schemas import KindleStatusResponse
 from app.services.backup import get_backup_path, get_backup_status, run_backup_now
 from app.services.gemini import is_gemini_configured
+from app.services.kindle import is_smtp_configured, smtp_from_address
+from app.services.oauth import public_origin
 from app.services.vision import active_engine, is_vlm_configured
 
 router = APIRouter(prefix="/api", tags=["stats"])
@@ -33,6 +36,20 @@ async def vision_status(_user: User = Depends(get_current_user)) -> dict:
         "vlm_model": settings.local_vlm_model if vlm_active else None,
         "rapidocr_available": True,
     }
+
+
+@router.get("/system/kindle-status", response_model=KindleStatusResponse)
+async def kindle_status(
+    request: Request,
+    _user: User = Depends(get_current_user),
+) -> KindleStatusResponse:
+    configured = is_smtp_configured()
+    return KindleStatusResponse(
+        smtp_configured=configured,
+        smtp_from=smtp_from_address() if configured else None,
+        max_attachment_mb=settings.smtp_max_attachment_mb,
+        opds_url=f"{public_origin(request)}/opds",
+    )
 
 
 @router.get("/system/backup/status")
@@ -65,6 +82,7 @@ async def get_stats(
 ) -> dict:
     total_books = await db.scalar(select(func.count(Book.id))) or 0
     total_copies = await db.scalar(select(func.count(Copy.id))) or 0
+    total_ebooks = await db.scalar(select(func.count(func.distinct(Ebook.book_id)))) or 0
     without_cover = (
         await db.scalar(
             select(func.count(Book.id)).where(Book.cover_path.is_(None) | (Book.cover_path == ""))
@@ -171,6 +189,7 @@ async def get_stats(
     return {
         "total_books": total_books,
         "total_copies": total_copies,
+        "total_ebooks": total_ebooks,
         "without_cover": without_cover,
         "active_loans": active_loans,
         "overdue_loans": overdue_loans,

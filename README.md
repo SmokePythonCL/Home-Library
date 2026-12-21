@@ -29,6 +29,10 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.
 - **Servidor MCP con OAuth 2.1** (`/api/mcp`):
   - Conecta Claude, Gemini o Antigravity a la biblioteca para buscar, agregar y editar libros, préstamos y lectura (sin borrados). Registro dinámico de clientes, PKCE S256 y revocación desde Ajustes. Ver [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
+- **Libros digitales multi-formato, Lector integrado, Send-to-Kindle y OPDS**:
+  - Sube **EPUB, PDF, AZW3, MOBI, CBZ y FB2** sobre el mismo catálogo híbrido (solo físico, solo digital o ambos), con extracción automática de metadatos y portada.
+  - Lector integrado en pantalla completa (`foliate-js` + `pdfjs-dist`) con TOC, temas Claro/Sepia/Oscuro, tipografía/zoom y progreso sincronizado por usuario.
+  - Envío en 1 clic a Kindle por SMTP (EPUB con saneamiento UTF-8 y PDF) y catálogo **OPDS 1.2** (`/opds`) para KOReader y apps compatibles. Ver [docs/EBOOKS_SETUP.md](docs/EBOOKS_SETUP.md).
 - **Multiusuario familiar**:
   - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
 
@@ -103,6 +107,11 @@ mkdir -p ~/home-library && cd ~/home-library
 | `GEMINI_API_KEY` | API key de Gemini para leer portadas (se intenta antes que el VLM local) | *(vacío = desactivado)* |
 | `GEMINI_MODEL` | Modelo Gemini (Interactions API) | `gemini-3.8-flash` |
 | `GEMINI_TIMEOUT_SECONDS` | Tiempo máximo de espera de Gemini antes de pasar al siguiente motor | `25` |
+| `MAX_EBOOK_MB` | Tamaño máximo por archivo digital subido (MB) | `150` |
+| `SMTP_HOST` / `SMTP_PORT` | Servidor y puerto SMTP para Send-to-Kindle (ej. `smtp.gmail.com` / `587`) | *(vacío = desactivado)* |
+| `SMTP_USER` / `SMTP_PASSWORD` | Credenciales SMTP (ej. Gmail App Password) | *(vacío)* |
+| `SMTP_FROM` | Remitente autorizado en Amazon Send-to-Kindle (por defecto `SMTP_USER`) | *(vacío)* |
+| `SMTP_MAX_ATTACHMENT_MB` | Límite de adjunto SMTP en MB (25 MB Gmail, hasta 50 MB Amazon) | `25` |
 
 ---
 

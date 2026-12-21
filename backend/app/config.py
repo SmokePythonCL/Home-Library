@@ -26,6 +26,16 @@ class Settings(BaseSettings):
     # Public HTTPS origin (e.g. https://biblioteca.example.com) used as OAuth issuer and MCP resource
     public_url: str = ""
 
+    # Digital books & Send-to-Kindle (SMTP)
+    max_ebook_mb: int = 150
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    smtp_max_attachment_mb: int = 25
+
     # Auth / session
     jwt_algorithm: str = "HS256"
     jwt_expire_hours: int = 24 * 30  # 30 days for home PWA convenience
@@ -45,9 +55,14 @@ class Settings(BaseSettings):
     def covers_dir(self) -> Path:
         return self.data_dir / "covers"
 
+    @property
+    def ebooks_dir(self) -> Path:
+        return self.data_dir / "ebooks"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.covers_dir.mkdir(parents=True, exist_ok=True)
+        self.ebooks_dir.mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings()

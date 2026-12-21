@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Book, BookTag, Copy, Loan, ReadingLog
+from app.models import Book, BookTag, Copy, Ebook, Loan, ReadingLog
 from app.services.search import book_match_clause, book_relevance, contains_all
 
 
@@ -18,6 +18,8 @@ class BookFilters(BaseModel):
     reading_status: str | None = None
     loaned_only: bool = False
     without_cover: bool = False
+    format: Literal["physical", "digital"] | None = None
+    ebook_format: str | None = None
     sort: Literal["recent", "title_asc", "author_asc", "year_desc"] = "recent"
     language: str | None = None
     author: str | None = None
@@ -30,6 +32,7 @@ async def query_books(db: AsyncSession, user_id: int, f: BookFilters) -> tuple[l
     stmt = select(Book).options(
         selectinload(Book.copies).selectinload(Copy.location),
         selectinload(Book.copies).selectinload(Copy.loans),
+        selectinload(Book.ebooks).selectinload(Ebook.progress_entries),
         selectinload(Book.book_tags).selectinload(BookTag.tag),
         selectinload(Book.reading_logs),
     )
@@ -56,6 +59,14 @@ async def query_books(db: AsyncSession, user_id: int, f: BookFilters) -> tuple[l
 
     if f.without_cover:
         stmt = stmt.where(Book.cover_path.is_(None) | (Book.cover_path == ""))
+
+    if f.format == "physical":
+        stmt = stmt.where(Book.copies.any())
+    elif f.format == "digital":
+        stmt = stmt.where(Book.ebooks.any())
+
+    if f.ebook_format:
+        stmt = stmt.where(Book.ebooks.any(Ebook.format == f.ebook_format.strip().lower()))
 
     if f.language:
         stmt = stmt.where(Book.language == f.language.strip().lower())

@@ -18,8 +18,10 @@ from app.schemas import (
     CreateUserRequest,
     LoginRequest,
     SetupRequest,
+    UserPreferencesUpdate,
     UserPublic,
 )
+from app.services.kindle import validate_email_address
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -88,6 +90,29 @@ async def logout(response: Response) -> dict[str, bool]:
 
 @router.get("/auth/me", response_model=UserPublic)
 async def get_me(current_user: User = Depends(get_current_user)) -> User:
+    return current_user
+
+
+@router.patch("/auth/me", response_model=UserPublic)
+async def update_me(
+    payload: UserPreferencesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    if "kindle_email" in payload.model_fields_set:
+        raw = (payload.kindle_email or "").strip()
+        if not raw:
+            current_user.kindle_email = None
+        else:
+            try:
+                current_user.kindle_email = validate_email_address(raw)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="El correo de Kindle no es válido",
+                ) from exc
+    await db.commit()
+    await db.refresh(current_user)
     return current_user
 
 

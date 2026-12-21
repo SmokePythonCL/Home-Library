@@ -443,3 +443,55 @@ def test_idempotent_migration_adds_kindle_email_column(tmp_path):
     conn.close()
     assert "kindle_email" in cols
     asyncio.run(reset_engine())
+
+
+def test_bookmarks_and_continue_reading(client):
+    _setup_admin(client)
+    res = client.post(
+        "/api/ebooks/import",
+        files={"file": ("soledad.epub", _make_sample_epub(isbn=None), "application/epub+zip")},
+    )
+    assert res.status_code == 201
+    ebook_id = res.json()["ebook"]["id"]
+
+    # Initially empty
+    assert client.get("/api/ebooks/continue-reading").json() == []
+    assert client.get(f"/api/ebooks/{ebook_id}/bookmarks").json() == []
+
+    # Save progress -> shows up in continue-reading
+    client.put(
+        f"/api/ebooks/{ebook_id}/progress",
+        json={"cfi": "epubcfi(/6/2!/4/2)", "progress": 0.42, "chapter_title": "Cap 2"},
+    )
+    cont = client.get("/api/ebooks/continue-reading").json()
+    assert len(cont) == 1
+    assert cont[0]["ebook_id"] == ebook_id
+    assert cont[0]["chapter_title"] == "Cap 2"
+
+    # Create, list, and delete bookmark
+    created = client.post(
+        f"/api/ebooks/{ebook_id}/bookmarks",
+        json={"cfi": "epubcfi(/6/2!/4/4)", "label": "Pasaje favorito", "progress": 0.42},
+    )
+    assert created.status_code == 201
+    bm_id = created.json()["id"]
+
+    bms = client.get(f"/api/ebooks/{ebook_id}/bookmarks").json()
+    assert len(bms) == 1
+    assert bms[0]["label"] == "Pasaje favorito"
+
+    # Another user cannot see or delete admin's bookmark
+    client.post(
+        "/api/users",
+        json={"username": "member1", "display_name": "Member", "password": "password123", "role": "member"},
+    )
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"username": "member1", "password": "password123"})
+    assert client.get(f"/api/ebooks/{ebook_id}/bookmarks").json() == []
+    assert client.delete(f"/api/ebooks/{ebook_id}/bookmarks/{bm_id}").status_code == 404
+
+    # Admin can delete own bookmark
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+    assert client.delete(f"/api/ebooks/{ebook_id}/bookmarks/{bm_id}").status_code == 204
+    assert client.get(f"/api/ebooks/{ebook_id}/bookmarks").json() == []

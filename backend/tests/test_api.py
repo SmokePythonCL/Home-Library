@@ -779,3 +779,54 @@ def test_categorize_library_preview_and_apply(client, monkeypatch):
 
     with patch("httpx.AsyncClient.post", new=_fake_gemini("no es json", {})):
         assert client.post("/api/tags/categorize", json={}).status_code == 502
+
+
+def test_gemini_retries_and_fallback_on_503(client, monkeypatch):
+    from app.config import settings
+    from app.services import gemini as gemini_mod
+
+    _setup_admin(client)
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "gemini_fallback_model", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(gemini_mod, "RETRY_DELAYS", (0.0, 0.0))
+
+    models_called: list[str] = []
+
+    class Resp503:
+        status_code = 503
+        text = '{"error":{"code":"service_unavailable"}}'
+
+    class RespOk:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"output_text": '{"reply": "Listo desde fallback", "changes": {}}'}
+
+    async def fake_post_fallback(self, url, *, json=None, headers=None, **kwargs):
+        models_called.append(json["model"])
+        if json["model"] == "gemini-3.5-flash-lite":
+            return RespOk()
+        return Resp503()
+
+    body = {"draft": {"title": "Dune"}, "messages": [{"role": "user", "text": "revisa"}]}
+    with patch("httpx.AsyncClient.post", new=fake_post_fallback):
+        res = client.post("/api/books/assist", json=body)
+    assert res.status_code == 200, res.text
+    assert res.json()["reply"] == "Listo desde fallback"
+    assert models_called == [
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ]
+
+    # When both primary and fallback return 503, return 503 with friendly overload message
+    async def fake_post_always_503(self, url, *, json=None, headers=None, **kwargs):
+        return Resp503()
+
+    with patch("httpx.AsyncClient.post", new=fake_post_always_503):
+        res2 = client.post("/api/books/assist", json=body)
+    assert res2.status_code == 503
+    assert "alta demanda" in res2.json()["detail"].lower()

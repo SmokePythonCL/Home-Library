@@ -13,7 +13,7 @@ from PIL import Image
 
 from app.config import settings
 from app.schemas import BookAssistRequest, BookAssistResponse, BookDraft
-from app.services.gemini import interact, jpeg_b64
+from app.services.gemini import interact, jpeg_b64, last_gemini_error_reason
 from app.services.metadata import normalize_isbn
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,10 @@ _SCHEMA: dict[str, Any] = {
 
 class AssistUnavailable(Exception):
     """Gemini failed or returned something unusable."""
+
+    def __init__(self, overloaded: bool = False):
+        super().__init__("overloaded" if overloaded else "unavailable")
+        self.overloaded = overloaded
 
 
 def _load_cover(cover_path: str | None) -> Image.Image | None:
@@ -157,12 +161,14 @@ async def assist_book(req: BookAssistRequest) -> BookAssistResponse:
 
     text = await interact(content, _SCHEMA)
     if text is None:
-        raise AssistUnavailable()
+        raise AssistUnavailable(overloaded=last_gemini_error_reason() == "overloaded")
     try:
         data = json.loads(text)
     except ValueError as exc:
+        logger.warning("Asistente Gemini devolvió JSON inválido: %s", text[:200])
         raise AssistUnavailable() from exc
     if not isinstance(data, dict):
+        logger.warning("Asistente Gemini devolvió tipo inesperado: %s", type(data).__name__)
         raise AssistUnavailable()
 
     reply = _clean_text(data.get("reply"), 4000) or "No tengo cambios que proponer."

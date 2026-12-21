@@ -18,6 +18,22 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: [
+          '**/pdf.worker*.mjs',
+          '**/PdfReaderView*.js',
+          '**/FoliateReaderView*.js',
+          '**/ReaderPage*.js',
+        ],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/(pdf\.worker|PdfReaderView|FoliateReaderView|ReaderPage).*\.(m?js)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'reader-chunks',
+              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
         navigateFallbackDenylist: [/^\/api\//, /^\/covers\//, /^\/\.well-known\//, /^\/opds(\/|$)/],
       },
     }),

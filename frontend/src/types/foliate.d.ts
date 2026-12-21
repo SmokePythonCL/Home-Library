@@ -44,4 +44,14 @@ export interface FoliateViewElement extends HTMLElement {
   next: (distance?: number) => Promise<void>;
   goLeft: () => Promise<void>;
   goRight: () => Promise<void>;
+  search?: (opts: { query: string }) => AsyncGenerator<{
+    cfi?: string;
+    label?: string;
+    excerpt?: { pre?: string; match?: string; post?: string };
+    subitems?: Array<{
+      cfi: string;
+      excerpt?: { pre?: string; match?: string; post?: string };
+    }>;
+  }>;
+  clearSearch?: () => void;
 }

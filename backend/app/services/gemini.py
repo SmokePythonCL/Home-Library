@@ -1,6 +1,8 @@
 """Book metadata extraction from cover photos with the Gemini Interactions API."""
 
+import asyncio
 import base64
+from contextvars import ContextVar
 from io import BytesIO
 import json
 import logging
@@ -18,6 +20,15 @@ logger = logging.getLogger(__name__)
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 API_REVISION = "2026-05-20"
+RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+RETRY_DELAYS = (1.2, 2.5)
+
+_last_error_reason: ContextVar[str | None] = ContextVar("gemini_last_error_reason", default=None)
+
+
+def last_gemini_error_reason() -> str | None:
+    """Return 'overloaded' if the most recent failed call hit 503/429, else None."""
+    return _last_error_reason.get()
 
 _PROMPT = (
     "Eres un catalogador de una biblioteca doméstica en Chile. Recibes la portada de un libro "
@@ -148,33 +159,86 @@ async def run_gemini(
         return None
 
 
-async def interact(
-    content: list[dict[str, str]], schema: dict[str, Any], timeout: float | None = None
-) -> str | None:
-    """Run one stateless interaction with a JSON schema; return the model text or None."""
+async def _post_interaction(
+    client: httpx.AsyncClient,
+    model: str,
+    content: list[dict[str, str]],
+    schema: dict[str, Any],
+    headers: dict[str, str],
+) -> tuple[str | None, int | None]:
+    """Send one interaction call for `model`. Returns (output_text, http_status_or_none)."""
     body = {
-        "model": settings.gemini_model,
+        "model": model,
         "input": content,
         "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
         "generation_config": {"thinking_level": "low"},
     }
+    try:
+        resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
+    except httpx.HTTPError as exc:
+        logger.warning("Falló la llamada a Gemini (%s): %s", model, type(exc).__name__)
+        return None, None
+
+    if resp.status_code != 200:
+        # Body may echo request details; log status and a short excerpt only, never the key.
+        logger.warning("Gemini (%s) respondió %s: %s", model, resp.status_code, resp.text[:300])
+        return None, resp.status_code
+
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        logger.warning("Gemini (%s) devolvió cuerpo no JSON: %s", model, type(exc).__name__)
+        return None, 200
+
+    text = _output_text(payload) if isinstance(payload, dict) else None
+    if not text:
+        logger.warning("Gemini (%s) no devolvió texto", model)
+    return text, 200
+
+
+async def interact(
+    content: list[dict[str, str]], schema: dict[str, Any], timeout: float | None = None
+) -> str | None:
+    """Run one stateless interaction with retries on 503/429 and optional fallback model."""
+    _last_error_reason.set(None)
     headers = {
         "x-goog-api-key": settings.gemini_api_key.strip(),
         "Api-Revision": API_REVISION,
         "Content-Type": "application/json",
     }
-    try:
-        async with httpx.AsyncClient(timeout=timeout or settings.gemini_timeout_seconds) as client:
-            resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
-        if resp.status_code != 200:
-            # Body may echo request details; log status and a short excerpt only, never the key.
-            logger.warning("Gemini respondió %s: %s", resp.status_code, resp.text[:300])
-            return None
-        payload = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Falló la llamada a Gemini: %s", type(exc).__name__)
-        return None
-    text = _output_text(payload) if isinstance(payload, dict) else None
-    if not text:
-        logger.warning("Gemini no devolvió texto")
-    return text
+    primary = settings.gemini_model.strip() or "gemini-3.8-flash"
+    fallback = settings.gemini_fallback_model.strip()
+
+    last_status: int | None = None
+    async with httpx.AsyncClient(timeout=timeout or settings.gemini_timeout_seconds) as client:
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            text, status_code = await _post_interaction(client, primary, content, schema, headers)
+            if text is not None:
+                return text
+            last_status = status_code
+            # Retry only on transient HTTP errors (503/429/5xx) or network errors (status_code None)
+            if status_code is not None and status_code not in RETRYABLE_STATUSES:
+                break
+            if attempt < len(RETRY_DELAYS):
+                await asyncio.sleep(RETRY_DELAYS[attempt])
+
+        # Try fallback model once if primary was overloaded/unavailable
+        if (
+            fallback
+            and fallback != primary
+            and (last_status is None or last_status in RETRYABLE_STATUSES)
+        ):
+            logger.warning(
+                "Gemini (%s) no disponible (status=%s); probando fallback %s",
+                primary,
+                last_status,
+                fallback,
+            )
+            text, fb_status = await _post_interaction(client, fallback, content, schema, headers)
+            if text is not None:
+                return text
+            last_status = fb_status
+
+    if last_status in (429, 503):
+        _last_error_reason.set("overloaded")
+    return None

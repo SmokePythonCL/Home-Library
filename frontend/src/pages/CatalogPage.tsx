@@ -14,7 +14,7 @@ import {
 import { api } from '../api';
 import { formatLocationLabel } from '../utils/format';
 import { BookCard } from '../components/BookCard';
-import type { Book, LocationItem, StatsResponse, TagItem } from '../types';
+import type { Book, ContinueReadingItem, LocationItem, StatsResponse, TagItem } from '../types';
 
 const MONTH_LABELS = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
@@ -42,6 +42,7 @@ export function CatalogPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [continueItems, setContinueItems] = useState<ContinueReadingItem[]>([]);
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
 
@@ -81,11 +82,17 @@ export function CatalogPage() {
     });
 
   useEffect(() => {
-    Promise.all([api.stats(), api.listLocations(), api.listTags()])
-      .then(([s, locs, tgs]) => {
+    Promise.all([
+      api.stats(),
+      api.listLocations(),
+      api.listTags(),
+      api.continueReading().catch(() => []),
+    ])
+      .then(([s, locs, tgs, cont]) => {
         setStats(s);
         setLocations(locs);
         setTags(tgs);
+        setContinueItems(cont);
       })
       .catch(() => {});
   }, []);
@@ -209,6 +216,49 @@ export function CatalogPage() {
           </Link>
         </div>
       </div>
+
+      {/* Continue Reading Strip */}
+      {continueItems.length > 0 && !q && formatFilter !== 'physical' && (
+        <section className="space-y-2">
+          <div className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+            Seguir leyendo
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1 -mx-1 px-1">
+            {continueItems.map((item) => {
+              const pct = Math.round(item.progress * 100);
+              return (
+                <Link
+                  key={item.ebook_id}
+                  to={`/read/${item.ebook_id}`}
+                  className="shrink-0 w-60 flex items-center gap-3 p-2.5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] transition-colors"
+                >
+                  <div className="w-11 h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--surface-elevated)] border border-[var(--border)] flex items-center justify-center">
+                    {item.cover_path ? (
+                      <img src={item.cover_path} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <BookOpen className="w-4 h-4 text-[var(--ink-muted)]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-serif-editorial font-semibold text-xs leading-snug line-clamp-2">
+                      {item.title}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex-1 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
+                        <div
+                          className="h-full bg-[var(--accent)] rounded-full"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-medium text-[var(--ink-muted)]">{pct}%</span>
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Reading Stats & History Panel */}
       {statsOpen && stats && (

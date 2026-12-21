@@ -14,8 +14,11 @@ from sqlalchemy.orm import selectinload
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import Book, BookTag, Ebook, EbookProgress, ReadingLog, User
+from app.models import Book, BookTag, Ebook, EbookBookmark, EbookProgress, ReadingLog, User
 from app.schemas import (
+    ContinueReadingItem,
+    EbookBookmarkCreate,
+    EbookBookmarkOut,
     EbookImportResponse,
     EbookOut,
     EbookProgressOut,
@@ -244,6 +247,47 @@ async def attach_ebook_to_book(
     return serialize_ebook(loaded, current_user.id)
 
 
+@router.get("/ebooks/continue-reading", response_model=list[ContinueReadingItem])
+async def continue_reading(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ContinueReadingItem]:
+    """Return digital books currently in progress (1%..99%) for the current user."""
+    stmt = (
+        select(EbookProgress)
+        .where(
+            (EbookProgress.user_id == current_user.id)
+            & (EbookProgress.progress > 0.005)
+            & (EbookProgress.progress < 0.995)
+        )
+        .options(selectinload(EbookProgress.ebook).selectinload(Ebook.book))
+        .order_by(EbookProgress.updated_at.desc())
+        .limit(8)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    items: list[ContinueReadingItem] = []
+    seen_books: set[int] = set()
+    for prog in rows:
+        eb = prog.ebook
+        if eb is None or eb.book is None or eb.book_id in seen_books:
+            continue
+        seen_books.add(eb.book_id)
+        items.append(
+            ContinueReadingItem(
+                ebook_id=eb.id,
+                book_id=eb.book_id,
+                title=eb.book.title,
+                authors=eb.book.authors,
+                cover_path=eb.book.cover_path,
+                format=eb.format,
+                progress=prog.progress,
+                chapter_title=prog.chapter_title,
+                updated_at=prog.updated_at,
+            )
+        )
+    return items
+
+
 @router.get("/ebooks/{ebook_id}", response_model=dict)
 async def get_ebook_detail(
     ebook_id: int,
@@ -393,6 +437,74 @@ async def save_ebook_progress(
     await db.commit()
     await db.refresh(prog)
     return EbookProgressOut.model_validate(prog)
+
+
+@router.get("/ebooks/{ebook_id}/bookmarks", response_model=list[EbookBookmarkOut])
+async def list_ebook_bookmarks(
+    ebook_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[EbookBookmarkOut]:
+    ebook = await db.get(Ebook, ebook_id)
+    if ebook is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archivo digital no encontrado")
+    rows = (
+        await db.execute(
+            select(EbookBookmark)
+            .where((EbookBookmark.ebook_id == ebook_id) & (EbookBookmark.user_id == current_user.id))
+            .order_by(EbookBookmark.created_at.desc(), EbookBookmark.id.desc())
+        )
+    ).scalars().all()
+    return [EbookBookmarkOut.model_validate(b) for b in rows]
+
+
+@router.post(
+    "/ebooks/{ebook_id}/bookmarks",
+    response_model=EbookBookmarkOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_ebook_bookmark(
+    ebook_id: int,
+    payload: EbookBookmarkCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EbookBookmarkOut:
+    ebook = await db.get(Ebook, ebook_id)
+    if ebook is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archivo digital no encontrado")
+    bm = EbookBookmark(
+        user_id=current_user.id,
+        ebook_id=ebook_id,
+        cfi=payload.cfi.strip(),
+        label=payload.label.strip() or "Marcador",
+        progress=payload.progress,
+    )
+    db.add(bm)
+    await db.commit()
+    await db.refresh(bm)
+    return EbookBookmarkOut.model_validate(bm)
+
+
+@router.delete("/ebooks/{ebook_id}/bookmarks/{bookmark_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_ebook_bookmark(
+    ebook_id: int,
+    bookmark_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    bm = (
+        await db.execute(
+            select(EbookBookmark).where(
+                (EbookBookmark.id == bookmark_id)
+                & (EbookBookmark.ebook_id == ebook_id)
+                & (EbookBookmark.user_id == current_user.id)
+            )
+        )
+    ).scalar_one_or_none()
+    if bm is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Marcador no encontrado")
+    await db.delete(bm)
+    await db.commit()
 
 
 @router.post("/ebooks/{ebook_id}/send-kindle", response_model=SendKindleResponse)

@@ -1,3 +1,4 @@
+import asyncio
 from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
@@ -534,10 +535,13 @@ def test_gemini_failure_falls_back_to_rapidocr(client, monkeypatch):
 
     _setup_admin(client)
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr("app.services.gemini.RETRY_DELAYS", (0.0, 0.0))
 
     class ErrorResponse:
         status_code = 429
-        text = "quota"
+
+        def json(self):
+            return [{"error": {"message": "Quota exceeded", "code": 429}}]
 
     async def fake_post(self, url, json=None, headers=None):
         return ErrorResponse()
@@ -561,6 +565,8 @@ def test_gemini_failure_falls_back_to_rapidocr(client, monkeypatch):
     data = res.json()
     assert data["engine"] == "rapidocr"
     assert data["extracted"]["isbn13"] == "9788437604947"
+    # The UI shows why Gemini was skipped, in Google's words
+    assert "respondió 429: Quota exceeded" in data["warning"]
 
 
 def test_isbn_lookup_979_does_not_match_books_without_isbn10(client):
@@ -661,7 +667,8 @@ def test_book_assist_rejects_bad_requests(client, monkeypatch):
     traversal = {**body, "cover_path": "/covers/../../etc/passwd"}
     with patch("httpx.AsyncClient.post", new=_fake_gemini("no es json", captured)):
         res = client.post("/api/books/assist", json=traversal)
-    assert res.status_code == 502
+    assert res.status_code == 503
+    assert "no se pudo interpretar" in res.json()["detail"]
     assert not any(p["type"] == "image" for p in captured["body"]["input"])
 
 
@@ -778,7 +785,7 @@ def test_categorize_library_preview_and_apply(client, monkeypatch):
     assert res.json() == {"books_updated": 0, "tags_deleted": 0}
 
     with patch("httpx.AsyncClient.post", new=_fake_gemini("no es json", {})):
-        assert client.post("/api/tags/categorize", json={}).status_code == 502
+        assert client.post("/api/tags/categorize", json={}).status_code == 503
 
 
 def test_gemini_retries_and_fallback_on_503(client, monkeypatch):
@@ -787,7 +794,7 @@ def test_gemini_retries_and_fallback_on_503(client, monkeypatch):
 
     _setup_admin(client)
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-helium")
     monkeypatch.setattr(settings, "gemini_fallback_model", "gemini-3.5-flash-lite")
     monkeypatch.setattr(gemini_mod, "RETRY_DELAYS", (0.0, 0.0))
 
@@ -795,7 +802,9 @@ def test_gemini_retries_and_fallback_on_503(client, monkeypatch):
 
     class Resp503:
         status_code = 503
-        text = '{"error":{"code":"service_unavailable"}}'
+
+        def json(self):
+            return {"error": {"message": "high demand", "code": "service_unavailable"}}
 
     class RespOk:
         status_code = 200
@@ -816,17 +825,35 @@ def test_gemini_retries_and_fallback_on_503(client, monkeypatch):
     assert res.status_code == 200, res.text
     assert res.json()["reply"] == "Listo desde fallback"
     assert models_called == [
-        "gemini-3.8-flash",
-        "gemini-3.8-flash",
-        "gemini-3.8-flash",
+        "gemini-helium",
+        "gemini-helium",
+        "gemini-helium",
         "gemini-3.5-flash-lite",
     ]
 
-    # When both primary and fallback return 503, return 503 with friendly overload message
+    # When both models fail, the user gets what each one answered
     async def fake_post_always_503(self, url, *, json=None, headers=None, **kwargs):
         return Resp503()
 
     with patch("httpx.AsyncClient.post", new=fake_post_always_503):
         res2 = client.post("/api/books/assist", json=body)
     assert res2.status_code == 503
-    assert "alta demanda" in res2.json()["detail"].lower()
+    assert res2.json()["detail"].splitlines() == [
+        "gemini-helium respondió 503: high demand",
+        "gemini-3.5-flash-lite respondió 503: high demand",
+    ]
+
+    # A model that hangs is not retried: the fallback answers right away
+    models_called.clear()
+    monkeypatch.setattr(settings, "gemini_timeout_seconds", 0.05)
+
+    async def fake_post_hangs(self, url, *, json=None, headers=None, **kwargs):
+        models_called.append(json["model"])
+        if json["model"] == "gemini-helium":
+            await asyncio.sleep(5)
+        return RespOk()
+
+    with patch("httpx.AsyncClient.post", new=fake_post_hangs):
+        res3 = client.post("/api/books/assist", json=body)
+    assert res3.status_code == 200, res3.text
+    assert models_called == ["gemini-helium", "gemini-3.5-flash-lite"]

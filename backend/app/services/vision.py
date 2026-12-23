@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 
 from app.config import settings
 from app.text import smart_title_case
-from app.services.gemini import is_gemini_configured, run_gemini
+from app.services.gemini import GeminiError, is_gemini_configured, run_gemini
 from app.schemas import MetadataCandidate, PhotoExtractResponse
 from app.services.metadata import (
     lookup_isbn_external,
@@ -268,10 +268,14 @@ async def extract_book_from_photo(
     uploaded_cover_path = save_cover_bytes(raw_bytes)
 
     result: tuple[MetadataCandidate, str] | None = None
+    warning: str | None = None
     engine_used = "rapidocr"
     for engine_used, configured, run in ENGINES:
         if configured():
-            result = await run(raw_bytes, back_bytes, isbn_hint)
+            try:
+                result = await run(raw_bytes, back_bytes, isbn_hint)
+            except GeminiError as exc:
+                warning = str(exc)
             if result is not None:
                 break
     assert result is not None  # RapidOCR always returns a result
@@ -297,6 +301,7 @@ async def extract_book_from_photo(
         engine=engine_used,  # type: ignore[arg-type]
         extracted=extracted,
         raw_text=raw_text,
+        warning=warning,
         uploaded_cover_path=uploaded_cover_path,
         suggestions=suggestions,
     )

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Sparkles, X } from 'lucide-react';
 import { api } from '../api';
+import { useErrorDialog } from '../context/ErrorDialogContext';
 import { geminiAvailable } from '../utils/gemini';
 import type { CategorizePreview, TagItem } from '../types';
 
@@ -16,7 +17,7 @@ export function TagCategorizer({ tags, onApplied }: Props) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [includeTagged, setIncludeTagged] = useState(false);
   const [busy, setBusy] = useState<'asking' | 'applying' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const showError = useErrorDialog();
   const [done, setDone] = useState<string | null>(null);
   const [preview, setPreview] = useState<CategorizePreview | null>(null);
   const [keep, setKeep] = useState<Set<number>>(new Set());
@@ -35,13 +36,12 @@ export function TagCategorizer({ tags, onApplied }: Props) {
 
   const ask = async () => {
     setBusy('asking');
-    setError(null);
     setDone(null);
     try {
       setPreview(await api.categorizeTags(includeTagged));
       setKeep(new Set());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo categorizar la biblioteca');
+      showError('No se pudo categorizar la biblioteca', err);
     } finally {
       setBusy(null);
     }
@@ -49,7 +49,6 @@ export function TagCategorizer({ tags, onApplied }: Props) {
 
   const apply = async () => {
     setBusy('applying');
-    setError(null);
     try {
       const res = await api.applyCategorization({
         assignments: toTag.map(({ book_id, tag_ids }) => ({ book_id, tag_ids })),
@@ -61,7 +60,7 @@ export function TagCategorizer({ tags, onApplied }: Props) {
       );
       await onApplied();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudieron guardar los cambios');
+      showError('No se pudieron guardar los cambios', err);
     } finally {
       setBusy(null);
     }
@@ -87,11 +86,6 @@ export function TagCategorizer({ tags, onApplied }: Props) {
 
   const messages = (
     <>
-      {error && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
       {done && (
         <p role="status" className="text-xs text-[var(--sage)]">
           {done}

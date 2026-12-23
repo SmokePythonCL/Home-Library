@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-from contextvars import ContextVar
 from io import BytesIO
 import json
 import logging
@@ -23,12 +22,19 @@ API_REVISION = "2026-05-20"
 RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 RETRY_DELAYS = (1.2, 2.5)
 
-_last_error_reason: ContextVar[str | None] = ContextVar("gemini_last_error_reason", default=None)
+# Cloudflare drops requests after 100 s; leave room for the rest of the handler.
+TOTAL_BUDGET_SECONDS = 85.0
+DEFAULT_MODEL = "gemini-helium"
 
 
-def last_gemini_error_reason() -> str | None:
-    """Return 'overloaded' if the most recent failed call hit 503/429, else None."""
-    return _last_error_reason.get()
+class GeminiError(Exception):
+    """Gemini failed. The message is safe to show to the user."""
+
+    def __init__(self, message: str, *, retryable: bool = True, use_fallback: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+        self.use_fallback = use_fallback
+
 
 _PROMPT = (
     "Eres un catalogador de una biblioteca doméstica en Chile. Recibes la portada de un libro "
@@ -135,11 +141,8 @@ def parse_gemini_json(raw_text: str, isbn_hint: str | None = None) -> MetadataCa
 
 async def run_gemini(
     images: list[Image.Image], isbn_hint: str | None = None
-) -> tuple[MetadataCandidate, str] | None:
-    """Return extracted metadata and the raw model JSON, or None if unavailable/failed."""
-    if not images:
-        return None
-
+) -> tuple[MetadataCandidate, str]:
+    """Return extracted metadata and the raw model JSON. Raises GeminiError if it fails."""
     prompt = _PROMPT
     hint13, hint10 = normalize_isbn(isbn_hint)
     if hint13 or hint10:
@@ -150,13 +153,22 @@ async def run_gemini(
         content.append({"type": "image", "data": jpeg_b64(img), "mime_type": "image/jpeg"})
 
     text = await interact(content, _SCHEMA)
-    if text is None:
-        return None
     try:
         return parse_gemini_json(text, isbn_hint), text
     except ValueError as exc:
         logger.warning("Gemini devolvió JSON inválido: %s", type(exc).__name__)
-        return None
+        raise GeminiError("Gemini devolvió una respuesta que no se pudo interpretar") from exc
+
+
+def _error_message(resp: httpx.Response) -> str:
+    """Google's own error message, without echoing the rest of the body."""
+    try:
+        payload = resp.json()
+        # Key and quota errors come wrapped in a list; model errors do not.
+        message = (payload[0] if isinstance(payload, list) else payload)["error"]["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        message = None
+    return _clean_str(message) or "sin detalle"
 
 
 async def _post_interaction(
@@ -165,8 +177,9 @@ async def _post_interaction(
     content: list[dict[str, str]],
     schema: dict[str, Any],
     headers: dict[str, str],
-) -> tuple[str | None, int | None]:
-    """Send one interaction call for `model`. Returns (output_text, http_status_or_none)."""
+    timeout: float,
+) -> str:
+    """Send one interaction call for `model` and return its text, or raise GeminiError."""
     body = {
         "model": model,
         "input": content,
@@ -174,71 +187,73 @@ async def _post_interaction(
         "generation_config": {"thinking_level": "low"},
     }
     try:
-        resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
+        async with asyncio.timeout(timeout):
+            resp = await client.post(INTERACTIONS_URL, json=body, headers=headers)
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise GeminiError(f"{model} no respondió en {timeout:.0f} s", retryable=False) from exc
     except httpx.HTTPError as exc:
-        logger.warning("Falló la llamada a Gemini (%s): %s", model, type(exc).__name__)
-        return None, None
+        raise GeminiError(f"{model}: error de conexión ({type(exc).__name__})") from exc
 
     if resp.status_code != 200:
-        # Body may echo request details; log status and a short excerpt only, never the key.
-        logger.warning("Gemini (%s) respondió %s: %s", model, resp.status_code, resp.text[:300])
-        return None, resp.status_code
+        raise GeminiError(
+            f"{model} respondió {resp.status_code}: {_error_message(resp)[:300]}",
+            retryable=resp.status_code in RETRYABLE_STATUSES,
+            use_fallback=resp.status_code in RETRYABLE_STATUSES,
+        )
 
     try:
         payload = resp.json()
-    except ValueError as exc:
-        logger.warning("Gemini (%s) devolvió cuerpo no JSON: %s", model, type(exc).__name__)
-        return None, 200
-
+    except ValueError:
+        payload = None
     text = _output_text(payload) if isinstance(payload, dict) else None
     if not text:
-        logger.warning("Gemini (%s) no devolvió texto", model)
-    return text, 200
+        raise GeminiError(f"{model} devolvió una respuesta vacía", retryable=False)
+    return text
 
 
 async def interact(
     content: list[dict[str, str]], schema: dict[str, Any], timeout: float | None = None
-) -> str | None:
-    """Run one stateless interaction with retries on 503/429 and optional fallback model."""
-    _last_error_reason.set(None)
+) -> str:
+    """Run one stateless interaction, retrying quick failures and then the fallback model.
+
+    A timeout goes straight to the fallback: waiting again for a saturated model only makes
+    the request outlive the tunnel. Raises GeminiError with what each model answered.
+    """
     headers = {
         "x-goog-api-key": settings.gemini_api_key.strip(),
         "Api-Revision": API_REVISION,
         "Content-Type": "application/json",
     }
-    primary = settings.gemini_model.strip() or "gemini-3.8-flash"
+    primary = settings.gemini_model.strip() or DEFAULT_MODEL
     fallback = settings.gemini_fallback_model.strip()
+    per_call = timeout or settings.gemini_timeout_seconds
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TOTAL_BUDGET_SECONDS
 
-    last_status: int | None = None
-    async with httpx.AsyncClient(timeout=timeout or settings.gemini_timeout_seconds) as client:
-        for attempt in range(len(RETRY_DELAYS) + 1):
-            text, status_code = await _post_interaction(client, primary, content, schema, headers)
-            if text is not None:
-                return text
-            last_status = status_code
-            # Retry only on transient HTTP errors (503/429/5xx) or network errors (status_code None)
-            if status_code is not None and status_code not in RETRYABLE_STATUSES:
+    async with httpx.AsyncClient(timeout=per_call) as client:
+
+        async def call(model: str) -> str:
+            remaining = max(deadline - loop.time(), 1.0)
+            try:
+                return await _post_interaction(
+                    client, model, content, schema, headers, min(per_call, remaining)
+                )
+            except GeminiError as exc:
+                logger.warning("Falló Gemini: %s", exc)
+                raise
+
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                return await call(primary)
+            except GeminiError as exc:
+                error = exc
+            if delay is None or not error.retryable:
                 break
-            if attempt < len(RETRY_DELAYS):
-                await asyncio.sleep(RETRY_DELAYS[attempt])
+            await asyncio.sleep(delay)
 
-        # Try fallback model once if primary was overloaded/unavailable
-        if (
-            fallback
-            and fallback != primary
-            and (last_status is None or last_status in RETRYABLE_STATUSES)
-        ):
-            logger.warning(
-                "Gemini (%s) no disponible (status=%s); probando fallback %s",
-                primary,
-                last_status,
-                fallback,
-            )
-            text, fb_status = await _post_interaction(client, fallback, content, schema, headers)
-            if text is not None:
-                return text
-            last_status = fb_status
-
-    if last_status in (429, 503):
-        _last_error_reason.set("overloaded")
-    return None
+        if not error.use_fallback or not fallback or fallback == primary:
+            raise error
+        try:
+            return await call(fallback)
+        except GeminiError as exc:
+            raise GeminiError(f"{error}\n{exc}") from exc

@@ -38,6 +38,9 @@ export class ApiError extends Error {
   }
 }
 
+// Cloudflare gives up at 100 s; past that a stalled connection would leave the UI waiting forever.
+const AI_TIMEOUT_MS = 105_000;
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const isFormData = init.body instanceof FormData;
   const headers: Record<string, string> = {
@@ -45,17 +48,26 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...((init.headers as Record<string, string>) || {}),
   };
 
-  const res = await fetch(path, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(path, {
+      ...init,
+      credentials: 'include',
+      headers,
+    });
+    text = await res.text();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new Error('El servidor no respondió a tiempo. Intenta de nuevo.');
+    }
+    throw err;
+  }
 
   if (res.status === 204) {
     return undefined as T;
   }
 
-  const text = await res.text();
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -150,7 +162,11 @@ export const api = {
     fd.append('file', file);
     if (opts.backFile) fd.append('back_file', opts.backFile);
     if (opts.isbn) fd.append('isbn', opts.isbn);
-    return request<PhotoExtractResponse>('/api/books/extract-photo', { method: 'POST', body: fd });
+    return request<PhotoExtractResponse>('/api/books/extract-photo', {
+      method: 'POST',
+      body: fd,
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    });
   },
   uploadTempCover: (file: File) => {
     const fd = new FormData();
@@ -248,6 +264,7 @@ export const api = {
     request<CategorizePreview>('/api/tags/categorize', {
       method: 'POST',
       body: JSON.stringify({ include_tagged: includeTagged }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     }),
   applyCategorization: (body: {
     assignments: Pick<TagSuggestion, 'book_id' | 'tag_ids'>[];
@@ -310,6 +327,7 @@ export const api = {
     request<BookAssistResponse>('/api/books/assist', {
       method: 'POST',
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     }),
   backupStatus: () => request<BackupStatus>('/api/system/backup/status'),
   runBackup: () => request<BackupStatus>('/api/system/backup/run', { method: 'POST' }),

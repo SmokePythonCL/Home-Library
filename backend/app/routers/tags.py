@@ -13,10 +13,9 @@ from app.schemas import (
     TagCreate,
     TagOut,
 )
-from app.services.gemini import is_gemini_configured
+from app.services.gemini import GeminiError, is_gemini_configured
 from app.services.oauth import rate_limiter
 from app.services.tagging import (
-    CategorizeUnavailable,
     apply_categorization,
     preview_categorization,
 )
@@ -76,10 +75,10 @@ async def categorize(
         )
     try:
         return await preview_categorization(db, payload.include_tagged)
-    except CategorizeUnavailable as exc:
+    except GeminiError as exc:
+        # 503, not 502: Cloudflare may replace the body of a 502 with its own error page.
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Gemini no respondió; intenta de nuevo",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
 

@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     # Optional Gemini (Interactions API) for cover photo extraction; tried before the local VLM
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-helium"
     gemini_fallback_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 25.0
 

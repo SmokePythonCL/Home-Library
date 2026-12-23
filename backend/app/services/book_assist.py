@@ -13,11 +13,12 @@ from PIL import Image
 
 from app.config import settings
 from app.schemas import BookAssistRequest, BookAssistResponse, BookDraft
-from app.services.gemini import interact, jpeg_b64, last_gemini_error_reason
+from app.services.gemini import GeminiError, interact, jpeg_b64
 from app.services.metadata import normalize_isbn
 
 logger = logging.getLogger(__name__)
 
+_UNUSABLE = "Gemini devolvió una respuesta que no se pudo interpretar"
 _COVER_PATH = re.compile(r"^/covers/([0-9a-f]{32}\.webp)$")
 
 _PROMPT = (
@@ -55,14 +56,6 @@ _SCHEMA: dict[str, Any] = {
     "properties": {"reply": {"type": "string"}, "changes": _CHANGES_SCHEMA},
     "required": ["reply"],
 }
-
-
-class AssistUnavailable(Exception):
-    """Gemini failed or returned something unusable."""
-
-    def __init__(self, overloaded: bool = False):
-        super().__init__("overloaded" if overloaded else "unavailable")
-        self.overloaded = overloaded
 
 
 def _load_cover(cover_path: str | None) -> Image.Image | None:
@@ -160,16 +153,14 @@ async def assist_book(req: BookAssistRequest) -> BookAssistResponse:
         content.append({"type": "image", "data": jpeg_b64(cover), "mime_type": "image/jpeg"})
 
     text = await interact(content, _SCHEMA)
-    if text is None:
-        raise AssistUnavailable(overloaded=last_gemini_error_reason() == "overloaded")
     try:
         data = json.loads(text)
     except ValueError as exc:
         logger.warning("Asistente Gemini devolvió JSON inválido: %s", text[:200])
-        raise AssistUnavailable() from exc
+        raise GeminiError(_UNUSABLE) from exc
     if not isinstance(data, dict):
         logger.warning("Asistente Gemini devolvió tipo inesperado: %s", type(data).__name__)
-        raise AssistUnavailable()
+        raise GeminiError(_UNUSABLE)
 
     reply = _clean_text(data.get("reply"), 4000) or "No tengo cambios que proponer."
     changes = sanitize_changes(data.get("changes"), set(req.fields), req.draft)

@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ErrorDialogProvider } from './context/ErrorDialogContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { BookDetailPage } from './pages/BookDetailPage';
 import { CatalogPage } from './pages/CatalogPage';
@@ -81,11 +82,13 @@ function MainLayoutRoutes() {
 export function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
-      </AuthProvider>
+      <ErrorDialogProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </AuthProvider>
+      </ErrorDialogProvider>
     </ThemeProvider>
   );
 }

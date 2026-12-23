@@ -121,7 +121,8 @@ mkdir -p ~/home-library && cd ~/home-library
 | `LOCAL_VLM_API_KEY` | Token opcional del VLM local | *(vacío)* |
 | `LOCAL_VLM_MODEL` | Nombre del modelo VLM | *(vacío)* |
 | `GEMINI_API_KEY` | API key de Gemini para leer portadas (se intenta antes que el VLM local) | *(vacío = desactivado)* |
-| `GEMINI_MODEL` | Modelo Gemini (Interactions API) | `gemini-3.8-flash` |
+| `GEMINI_MODEL` | Modelo Gemini (Interactions API) | `gemini-helium` |
+| `GEMINI_FALLBACK_MODEL` | Modelo de respaldo si el principal falla o no responde a tiempo | `gemini-3.5-flash-lite` |
 | `GEMINI_TIMEOUT_SECONDS` | Tiempo máximo de espera de Gemini antes de pasar al siguiente motor | `25` |
 | `MAX_EBOOK_MB` | Tamaño máximo por archivo digital subido (MB) | `150` |
 | `SMTP_HOST` / `SMTP_PORT` | Servidor y puerto SMTP para Send-to-Kindle (ej. `smtp.gmail.com` / `587`) | *(vacío = desactivado)* |

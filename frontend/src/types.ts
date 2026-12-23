@@ -193,6 +193,8 @@ export interface PhotoExtractResponse {
   engine: 'gemini' | 'vlm' | 'rapidocr';
   extracted: MetadataCandidate;
   raw_text: string;
+  /** Why Gemini failed, when another engine had to read the photo. */
+  warning?: string | null;
   uploaded_cover_path?: string | null;
   suggestions: MetadataCandidate[];
 }

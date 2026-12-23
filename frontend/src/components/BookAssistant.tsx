@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Send, Sparkles } from 'lucide-react';
-import { api, ApiError } from '../api';
+import { api } from '../api';
+import { useErrorDialog } from '../context/ErrorDialogContext';
 import { geminiAvailable } from '../utils/gemini';
 import type { AssistField, AssistMessage, BookDraft } from '../types';
 
@@ -50,7 +51,7 @@ export default function BookAssistant({ draft, fields, coverPath, onApply }: Pro
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const showError = useErrorDialog();
   const [selected, setSelected] = useState<Record<number, Set<string>>>({});
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -74,7 +75,6 @@ export default function BookAssistant({ draft, fields, coverPath, onApply }: Pro
     const history: Turn[] = [...turns, { role: 'user', text: message }];
     setTurns(history);
     setInput('');
-    setError(null);
     setSending(true);
     try {
       const res = await api.assistBook({
@@ -88,7 +88,7 @@ export default function BookAssistant({ draft, fields, coverPath, onApply }: Pro
       setTurns([...history, { role: 'model', text: res.reply, changes: res.changes, before: draft }]);
       setSelected((prev) => ({ ...prev, [history.length]: new Set(changeKeys) }));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo contactar al asistente');
+      showError('El asistente no pudo responder', err);
       setTurns(turns);
       setInput(message);
     } finally {
@@ -218,7 +218,6 @@ export default function BookAssistant({ draft, fields, coverPath, onApply }: Pro
             <Loader2 className="w-3.5 h-3.5 animate-spin" /> Pensando…
           </div>
         )}
-        {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
       </div>
 
       <div className="flex items-end gap-2 p-2.5 border-t border-[var(--border)]">

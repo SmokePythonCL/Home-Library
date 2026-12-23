@@ -29,8 +29,8 @@ from app.services.metadata import (
 )
 from app.services.catalog import BookFilters, query_books
 from app.services.ebooks import delete_ebook_file
-from app.services.book_assist import AssistUnavailable, assist_book
-from app.services.gemini import is_gemini_configured
+from app.services.book_assist import assist_book
+from app.services.gemini import GeminiError, is_gemini_configured
 from app.services.oauth import rate_limiter
 from app.services.tagging import match_existing_tags
 from app.services.vision import extract_book_from_photo
@@ -280,15 +280,10 @@ async def assist(
         return await assist_book(payload)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except AssistUnavailable as exc:
-        if exc.overloaded:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Gemini está con alta demanda en este momento; intenta de nuevo en unos segundos",
-            ) from exc
+    except GeminiError as exc:
+        # 503, not 502: Cloudflare may replace the body of a 502 with its own error page.
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Gemini no respondió; intenta de nuevo",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
 

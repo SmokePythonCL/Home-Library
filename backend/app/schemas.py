@@ -388,6 +388,7 @@ class PhotoExtractResponse(BaseModel):
     engine: Literal["gemini", "vlm", "rapidocr"]
     extracted: MetadataCandidate
     raw_text: str = ""
+    warning: str | None = None  # why Gemini failed, when another engine had to read the photo
     uploaded_cover_path: str | None = None
     suggestions: list[MetadataCandidate] = Field(default_factory=list)
 

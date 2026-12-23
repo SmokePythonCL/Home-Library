@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
+import { useErrorDialog } from '../context/ErrorDialogContext';
 import { ENGINE_LABELS, type VisionEngine } from '../visionEngines';
 import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import { IsbnScanner } from '../components/IsbnScanner';
@@ -53,6 +54,7 @@ interface BurstEntry {
 export function ScanPage() {
   // Set when coming from "Agregar libro aquí" on a shelf.
   const shelfParam = useSearchParams()[0].get('location_id') ?? '';
+  const showError = useErrorDialog();
   const [tab, setTab] = useState<Tab>('isbn');
   const [burstMode, setBurstMode] = useState(false);
   const [burstQueue, setBurstQueue] = useState<BurstEntry[]>([]);
@@ -276,7 +278,7 @@ export function ScanPage() {
         setSource('isbn');
       }
     } catch (err) {
-      setLookupError(err instanceof Error ? err.message : 'Error consultando ISBN');
+      showError('No se pudo consultar el ISBN', err);
     } finally {
       setLookingUp(false);
     }
@@ -310,8 +312,14 @@ export function ScanPage() {
       if (res.uploaded_cover_path) {
         setCoverPath(res.uploaded_cover_path);
       }
+      if (res.warning) {
+        showError(
+          'Gemini no pudo leer la foto',
+          `${res.warning}\n\nSe usó ${ENGINE_LABELS[res.engine]} en su lugar: revisa los datos antes de guardar.`
+        );
+      }
     } catch (err) {
-      setLookupError(err instanceof Error ? err.message : 'No se pudo procesar la imagen');
+      showError('No se pudo analizar la foto', err);
     } finally {
       setExtracting(false);
     }

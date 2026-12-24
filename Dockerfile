@@ -12,10 +12,12 @@ FROM python:3.12-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 
+# ONNX Runtime envía telemetría a Microsoft si no se desactiva.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
-    STATIC_DIR=/app/static
+    STATIC_DIR=/app/static \
+    ORT_DISABLE_TELEMETRY=1
 
 WORKDIR /app
 

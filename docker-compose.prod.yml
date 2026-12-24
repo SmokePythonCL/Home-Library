@@ -9,6 +9,8 @@ services:
     environment:
       - DATA_DIR=/data
       - STATIC_DIR=/app/static
+      # ONNX Runtime envía telemetría a Microsoft si no se desactiva.
+      - ORT_DISABLE_TELEMETRY=1
     command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
     volumes:
       - ./data:/data

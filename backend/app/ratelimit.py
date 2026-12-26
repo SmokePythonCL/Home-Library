@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request, status
 ATTEMPT_LIMIT = 10
 ATTEMPT_WINDOW = 15 * 60
 _MAX_KEYS = 10_000
+_PRUNE_INTERVAL = 30.0  # it walks every key: not on each request while under attack
 
 
 class RateLimiter:
@@ -16,6 +17,7 @@ class RateLimiter:
 
     def __init__(self) -> None:
         self._hits: dict[str, tuple[float, deque[float]]] = {}
+        self._next_prune = 0.0
 
     def _recent(self, key: str, window_seconds: float, now: float) -> deque[float]:
         hits = self._hits.get(key, (window_seconds, deque()))[1]
@@ -31,7 +33,8 @@ class RateLimiter:
             return False
         hits.append(now)
         self._hits[key] = (window_seconds, hits)
-        if len(self._hits) > _MAX_KEYS:
+        if len(self._hits) > _MAX_KEYS and now >= self._next_prune:
+            self._next_prune = now + _PRUNE_INTERVAL
             self._prune(now)
         return True
 
@@ -82,9 +85,10 @@ def client_ip(request: Request) -> str:
     """Forwarding headers are only trusted from a loopback peer (cloudflared on the same
     host); a LAN client talking to the port directly cannot spoof them."""
     if _from_loopback(request):
+        # The last entry is the one added by the proxy; the others come from the visitor.
         forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
-        if forwarded.split(",")[0].strip():
-            return forwarded.split(",")[0].strip()
+        if ip := forwarded.split(",")[-1].strip():
+            return ip
     return request.client.host if request.client else "local"
 
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { CopyButton } from './CopyButton';
 import { useAuth } from '../context/AuthContext';
 import type { OpdsDevice } from '../types';
 import { formatDateTime } from '../utils/format';
@@ -10,7 +11,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
   const { user } = useAuth();
   const [devices, setDevices] = useState<OpdsDevice[] | null>(null);
   const [name, setName] = useState('');
-  const [created, setCreated] = useState<{ name: string; password: string } | null>(null);
+  const [created, setCreated] = useState<{ id: number; name: string; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +33,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
     setError(null);
     try {
       const device = await api.createOpdsDevice(name);
-      setCreated({ name: device.name, password: device.password });
+      setCreated({ id: device.id, name: device.name, password: device.password });
       setName('');
       await load();
     } catch (err) {
@@ -47,6 +48,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
     setError(null);
     try {
       await api.deleteOpdsDevice(device.id);
+      if (created?.id === device.id) setCreated(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo quitar el dispositivo');
@@ -66,7 +68,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
           required
           maxLength={80}
           aria-label="Nombre del dispositivo"
-          placeholder="Nombre, ej. Kobo de Kran"
+          placeholder="Nombre, ej. Kobo del dormitorio"
           value={name}
           onChange={(e) => setName(e.target.value)}
           className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
@@ -97,9 +99,16 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
             <dt className="text-[var(--ink-muted)]">Contraseña</dt>
             <dd className="font-mono text-sm select-all">{created.password}</dd>
           </dl>
-          <button type="button" onClick={() => setCreated(null)} className="font-medium text-[var(--accent)] underline">
-            Listo
-          </button>
+          <div className="flex items-center gap-3">
+            <CopyButton text={created.password} label="Copiar contraseña" />
+            <button
+              type="button"
+              onClick={() => setCreated(null)}
+              className="font-medium text-[var(--accent)] underline"
+            >
+              Listo
+            </button>
+          </div>
         </div>
       )}
 
@@ -121,6 +130,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
               </div>
               <button
                 type="button"
+                aria-label={`Quitar ${d.name}`}
                 onClick={() => void handleRemove(d)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 shrink-0"
               >

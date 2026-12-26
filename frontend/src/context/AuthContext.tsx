@@ -9,6 +9,8 @@ interface AuthContextValue {
   captchaSiteKey: string | null;
   loading: boolean;
   refresh: () => Promise<void>;
+  /** The captcha depends on the network, which may have changed since the page loaded. */
+  refreshCaptcha: () => Promise<void>;
   setUser: (u: User | null) => void;
   setNeedsSetup: (v: boolean) => void;
   logout: () => Promise<void>;
@@ -47,14 +49,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  const refreshCaptcha = useCallback(async () => {
+    try {
+      setCaptchaSiteKey((await api.setupStatus()).captcha_site_key);
+    } catch {
+      // offline: the login itself will report it
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     await api.logout();
+    await refreshCaptcha();
     setUser(null);
-  }, []);
+  }, [refreshCaptcha]);
 
   return (
     <AuthContext.Provider
-      value={{ user, needsSetup, captchaSiteKey, loading, refresh, setUser, setNeedsSetup, logout }}
+      value={{
+        user,
+        needsSetup,
+        captchaSiteKey,
+        loading,
+        refresh,
+        refreshCaptcha,
+        setUser,
+        setNeedsSetup,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -75,8 +75,9 @@ export function TotpStep({
       </button>
       <button
         type="button"
+        disabled={submitting}
         onClick={onCancel}
-        className="w-full text-xs text-[var(--ink-muted)] underline"
+        className="w-full text-xs text-[var(--ink-muted)] underline disabled:opacity-50"
       >
         Usar otra cuenta
       </button>

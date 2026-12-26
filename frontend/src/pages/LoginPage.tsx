@@ -6,7 +6,7 @@ import { TurnstileWidget } from '../components/TurnstileWidget';
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage() {
-  const { setUser, captchaSiteKey } = useAuth();
+  const { setUser, captchaSiteKey, refreshCaptcha } = useAuth();
   const { pathname } = useLocation();
   const authorizing = pathname === '/oauth/authorize';
   const [username, setUsername] = useState('');
@@ -32,6 +32,7 @@ export function LoginPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al iniciar sesión');
+      if (!captchaSiteKey) await refreshCaptcha();
     } finally {
       // Each captcha token works once, whatever the outcome.
       setCaptchaToken(null);
@@ -70,10 +71,13 @@ export function LoginPage() {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-medium mb-1">Usuario</label>
+              <label htmlFor="login-username" className="block text-xs font-medium mb-1">
+                Usuario
+              </label>
               <input
                 type="text"
                 required
+                id="login-username"
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -81,10 +85,13 @@ export function LoginPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Contraseña</label>
+              <label htmlFor="login-password" className="block text-xs font-medium mb-1">
+                Contraseña
+              </label>
               <input
                 type="password"
                 required
+                id="login-password"
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

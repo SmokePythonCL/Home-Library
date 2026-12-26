@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import QRCode from 'qrcode';
 import { api } from '../api';
+import { CopyButton } from './CopyButton';
 import { useAuth } from '../context/AuthContext';
 
 type Step =
@@ -193,14 +194,15 @@ export function AccountSecuritySection() {
             Guarda estos códigos de recuperación fuera del teléfono. Cada uno sirve una vez, por si
             pierdes la app. <strong>No se volverán a mostrar.</strong>
           </p>
-          <pre className="grid grid-cols-2 gap-x-4 gap-y-1 max-w-xs p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm select-all">
-            {step.codes.map((c) => (
-              <span key={c}>{c}</span>
-            ))}
+          <pre className="w-fit p-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm select-all">
+            {step.codes.join('\n')}
           </pre>
-          <button type="button" onClick={() => go({ name: 'idle' })} className={PRIMARY}>
-            Ya los guardé
-          </button>
+          <div className="flex gap-2">
+            <CopyButton text={step.codes.join('\n')} label="Copiar códigos" />
+            <button type="button" onClick={() => go({ name: 'idle' })} className={PRIMARY}>
+              Ya los guardé
+            </button>
+          </div>
         </div>
       )}
 
@@ -218,7 +220,7 @@ export function AccountSecuritySection() {
         </p>
       )}
       {notice && (
-        <p className="text-xs text-[var(--sage)] flex items-center gap-1.5">
+        <p role="status" className="text-xs text-[var(--sage)] flex items-center gap-1.5">
           <CheckCircle2 className="w-4 h-4" /> {notice}
         </p>
       )}

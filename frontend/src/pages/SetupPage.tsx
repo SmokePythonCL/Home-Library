@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api';
+import { MIN_PASSWORD_LENGTH } from '../constants';
 import { useAuth } from '../context/AuthContext';
 
 export function SetupPage() {
@@ -62,11 +63,11 @@ export function SetupPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Contraseña (mín. 10 caracteres)</label>
+            <label className="block text-xs font-medium mb-1">Contraseña (mín. {MIN_PASSWORD_LENGTH} caracteres)</label>
             <input
               type="password"
               required
-              minLength={10}
+              minLength={MIN_PASSWORD_LENGTH}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"

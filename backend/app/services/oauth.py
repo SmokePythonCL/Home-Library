@@ -1,7 +1,7 @@
 """OAuth 2.1 helpers for the MCP endpoint (PKCE S256, opaque hashed tokens)."""
 
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import hashlib
 import hmac
 import re
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import OAuthCode, OAuthToken, User
+from app.tokens import hash_token, utcnow
 
 ACCESS_TOKEN_TTL = timedelta(hours=1)
 REFRESH_TOKEN_TTL = timedelta(days=30)
@@ -32,10 +33,6 @@ CORS_HEADERS = {
 
 def cors_headers(methods: str = "GET, POST, OPTIONS") -> dict[str, str]:
     return {**CORS_HEADERS, "Access-Control-Allow-Methods": methods}
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def public_origin(request: Request) -> str:
@@ -59,10 +56,6 @@ def resource_url(request: Request) -> str:
 
 def generate_token(nbytes: int = 32) -> str:
     return secrets.token_urlsafe(nbytes)
-
-
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def safe_equal(a: str, b: str) -> bool:

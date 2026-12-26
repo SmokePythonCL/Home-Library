@@ -13,6 +13,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User, UserRecoveryCode
+from app.tokens import hash_token
 
 STEP_SECONDS = 30
 DIGITS = 6
@@ -44,23 +45,27 @@ def provisioning_uri(secret: str, username: str, issuer: str) -> str:
     return f"otpauth://totp/{quote(issuer)}:{quote(username)}?{query}"
 
 
-def _hash_recovery(code: str) -> str:
-    # The codes carry 50 random bits, so a fast hash is enough.
-    return hashlib.sha256(code.encode()).hexdigest()
-
-
 async def replace_recovery_codes(db: AsyncSession, user_id: int) -> list[str]:
     """New set of single-use codes; only their hashes are stored. The caller commits."""
     raw = [base64.b32encode(secrets.token_bytes(7)).decode()[:10] for _ in range(RECOVERY_CODES)]
     await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
-    db.add_all(UserRecoveryCode(user_id=user_id, code_hash=_hash_recovery(code)) for code in raw)
+    db.add_all(UserRecoveryCode(user_id=user_id, code_hash=hash_token(code)) for code in raw)
     return [f"{code[:5]}-{code[5:]}" for code in raw]
+
+
+def _normalize(code: str) -> str:
+    return re.sub(r"[\s-]", "", code).upper()
+
+
+def is_totp_code(code: str) -> bool:
+    """False for recovery codes, and for anything else that is not six digits."""
+    return re.fullmatch(rf"[0-9]{{{DIGITS}}}", _normalize(code)) is not None
 
 
 async def consume_code(db: AsyncSession, user: User, code: str) -> bool:
     """Accept a TOTP code once, or spend a recovery code. The caller commits."""
-    code = re.sub(r"[\s-]", "", code).upper()
-    if re.fullmatch(rf"[0-9]{{{DIGITS}}}", code):
+    code = _normalize(code)
+    if is_totp_code(code):
         step = matching_step(user.totp_secret, code) if user.totp_secret else None
         if step is None:
             return False
@@ -71,7 +76,7 @@ async def consume_code(db: AsyncSession, user: User, code: str) -> bool:
     else:
         used = await db.execute(
             delete(UserRecoveryCode).where(
-                UserRecoveryCode.user_id == user.id, UserRecoveryCode.code_hash == _hash_recovery(code)
+                UserRecoveryCode.user_id == user.id, UserRecoveryCode.code_hash == hash_token(code)
             )
         )
     return used.rowcount == 1

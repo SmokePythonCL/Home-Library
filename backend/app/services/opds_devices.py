@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import OpdsDevice, User
-from app.services.oauth import hash_token, utcnow
+from app.tokens import hash_token, utcnow
 
 MAX_DEVICES = 20
 
@@ -34,12 +34,19 @@ async def create_device(db: AsyncSession, user_id: int, name: str) -> tuple[Opds
     if (count or 0) >= MAX_DEVICES:
         raise ValueError(f"Máximo {MAX_DEVICES} dispositivos; elimina alguno que no uses")
     raw = base64.b32encode(secrets.token_bytes(10)).decode().lower()  # 80 bits, 16 characters
-    # Random and long, so a fast hash is enough.
     device = OpdsDevice(user_id=user_id, name=name, password_hash=hash_token(raw))
     db.add(device)
     await db.commit()
     await db.refresh(device)
     return device, "-".join(raw[i : i + 4] for i in range(0, 16, 4))
+
+
+async def delete_device(db: AsyncSession, user_id: int, device_id: int) -> bool:
+    deleted = await db.execute(
+        delete(OpdsDevice).where(OpdsDevice.id == device_id, OpdsDevice.user_id == user_id)
+    )
+    await db.commit()
+    return deleted.rowcount == 1
 
 
 async def revoke_all(db: AsyncSession, user_id: int) -> None:

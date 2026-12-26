@@ -30,15 +30,14 @@ from app.services.oauth import (
     SCOPE,
     cors_headers,
     generate_token,
-    hash_token,
     is_valid_code_challenge,
     is_valid_redirect_uri,
     public_origin,
     resource_url,
     safe_equal,
-    utcnow,
     verify_pkce_s256,
 )
+from app.tokens import hash_token, utcnow
 
 router = APIRouter(tags=["oauth"])
 

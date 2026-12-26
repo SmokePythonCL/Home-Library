@@ -19,6 +19,7 @@ import { engineDescription } from '../visionEngines';
 import { AccountSecuritySection } from '../components/AccountSecuritySection';
 import { KindleOpdsSection } from '../components/KindleOpdsSection';
 import { McpConnectionsSection } from '../components/McpConnectionsSection';
+import { MIN_PASSWORD_LENGTH } from '../constants';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { BackupStatus, User, VisionStatus } from '../types';
@@ -40,6 +41,8 @@ export function SettingsPage() {
   const [curPassword, setCurPassword] = useState('');
   const [nextPassword, setNextPassword] = useState('');
   const [pwMsg, setPwMsg] = useState<string | null>(null);
+  // Remounts the sections whose devices and connections a password change revokes.
+  const [passwordChanges, setPasswordChanges] = useState(0);
   const [pwErr, setPwErr] = useState<string | null>(null);
 
   const loadAdminData = useCallback(async () => {
@@ -144,6 +147,7 @@ export function SettingsPage() {
               });
               setCurPassword('');
               setNextPassword('');
+              setPasswordChanges((n) => n + 1);
               setPwMsg('Contraseña actualizada. Se cerraron tus otras sesiones, conexiones MCP y dispositivos de lectura.');
             } catch (err) {
               setPwErr(err instanceof Error ? err.message : 'Error al cambiar contraseña');
@@ -162,8 +166,8 @@ export function SettingsPage() {
           <input
             type="password"
             required
-            minLength={10}
-            placeholder="Nueva contraseña (mín. 10)"
+            minLength={MIN_PASSWORD_LENGTH}
+            placeholder={`Nueva contraseña (mín. ${MIN_PASSWORD_LENGTH})`}
             value={nextPassword}
             onChange={(e) => setNextPassword(e.target.value)}
             className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"
@@ -213,9 +217,9 @@ export function SettingsPage() {
         </section>
       )}
 
-      <KindleOpdsSection />
+      <KindleOpdsSection key={`opds-${passwordChanges}`} />
 
-      <McpConnectionsSection />
+      <McpConnectionsSection key={`mcp-${passwordChanges}`} />
 
       {/* Admin: Weekly Backup */}
       {user?.role === 'admin' && backup && (
@@ -307,8 +311,8 @@ export function SettingsPage() {
             <input
               type="password"
               required
-              minLength={10}
-              placeholder="Contraseña (mín. 10)"
+              minLength={MIN_PASSWORD_LENGTH}
+              placeholder={`Contraseña (mín. ${MIN_PASSWORD_LENGTH})`}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"

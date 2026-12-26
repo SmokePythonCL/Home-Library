@@ -4,6 +4,12 @@ export function formatLocationLabel(loc: Pick<LocationItem, 'name' | 'room'>): s
   return loc.room ? `${loc.name} — ${loc.room}` : loc.name;
 }
 
+/** The API sends UTC timestamps without a zone. */
+export function formatDateTime(value: string | null): string {
+  if (!value) return 'nunca';
+  return new Date(`${value}Z`).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 export function splitAuthors(text: string): string[] {
   return text
     .split(',')

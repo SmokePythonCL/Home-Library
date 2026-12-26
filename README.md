@@ -51,7 +51,8 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Envío en 1 clic a Kindle por SMTP (EPUB con saneamiento UTF-8 y PDF) y catálogo **OPDS 1.2** (`/opds`) para KOReader y apps compatibles, con una contraseña por dispositivo. Ver [docs/EBOOKS_SETUP.md](docs/EBOOKS_SETUP.md).
 - **Multiusuario familiar**:
   - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
-  - Verificación en dos pasos (TOTP) opcional con códigos de recuperación, cierre de otras sesiones, límite de intentos y captcha opcional. Si alguien pierde su teléfono y sus códigos: `docker exec libreria-digital python -m app.cli disable-2fa <usuario>`.
+  - Verificación en dos pasos (TOTP) opcional con códigos de recuperación, cierre de otras sesiones, límite de intentos y captcha opcional. Si alguien pierde su teléfono y sus códigos: `docker exec libreria-digital python -m app.cli disable-2fa <usuario>`. Para una contraseña olvidada: `docker exec -it libreria-digital python -m app.cli reset-password <usuario>`.
+  - Detrás de un túnel usa `docker-compose.prod.yml` (red del host): con la red bridge de `docker-compose.yml` todas las visitas llegan con la misma IP y comparten el límite de intentos.
 
 ---
 

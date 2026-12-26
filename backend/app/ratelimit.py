@@ -23,10 +23,6 @@ class RateLimiter:
             hits.popleft()
         return hits
 
-    def blocked(self, key: str, limit: int, window_seconds: float) -> bool:
-        """Whether the key is over the limit, without counting a hit."""
-        return len(self._recent(key, window_seconds, time.monotonic())) >= limit
-
     def allow(self, key: str, limit: int, window_seconds: float) -> bool:
         """Count a hit, unless the key is already at the limit."""
         now = time.monotonic()
@@ -41,6 +37,11 @@ class RateLimiter:
 
     def forget(self, key: str) -> None:
         self._hits.pop(key, None)
+
+    def release(self, key: str) -> None:
+        """Take back one hit."""
+        if key in self._hits and self._hits[key][1]:
+            self._hits[key][1].pop()
 
     def reset(self) -> None:
         self._hits.clear()
@@ -57,8 +58,9 @@ rate_limiter = RateLimiter()
 def require_attempt(key: str) -> None:
     """Count a credential attempt before checking it; 429 when there were too many.
 
-    Counting first keeps parallel requests from all slipping past the limit. Call
-    `rate_limiter.forget(key)` when the credential turns out to be right.
+    Counting first keeps parallel requests from all slipping past the limit. When the
+    credential turns out to be right, `forget` the key, or `release` just this attempt if
+    the key is shared with other people.
     """
     if not rate_limiter.allow(key, ATTEMPT_LIMIT, ATTEMPT_WINDOW):
         raise HTTPException(
@@ -98,5 +100,10 @@ def client_network(request: Request) -> str:
 
 
 def is_public_request(request: Request) -> bool:
-    """True when the request came from the internet, through the Cloudflare tunnel."""
-    return _from_loopback(request) and "cf-connecting-ip" in request.headers
+    """True when the request came from the internet, through the Cloudflare tunnel.
+
+    Cloudflare always sets the header and visitors cannot remove it. The peer address says
+    nothing here: uvicorn already replaced it with the visitor's. Someone on the LAN who
+    forges the header only gets a captcha to solve.
+    """
+    return "cf-connecting-ip" in request.headers

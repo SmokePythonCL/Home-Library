@@ -14,13 +14,15 @@ from app.config import settings
 from app.database import get_db
 from app.models import User
 from app.ratelimit import client_network, rate_limiter, require_attempt
+from app.services import totp
 
 CHALLENGE_TTL = timedelta(minutes=5)
 TOTP_PURPOSE = "totp"
+BCRYPT_ROUNDS = 12
 
 
 def _hash_sync(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("utf-8")
 
 
 def _verify_sync(password: str, password_hash: str) -> bool:
@@ -56,7 +58,9 @@ async def authenticate(db: AsyncSession, username: str, password: str, request: 
     password_hash = user.password_hash if user else await asyncio.to_thread(_dummy_hash)
     if not await verify_password(password, password_hash) or user is None:
         return None
-    rate_limiter.forget(key)
+    # Only this attempt: wiping the counter would let a family member guess someone else's
+    # password without limit by logging in with their own account in between.
+    rate_limiter.release(key)
     return user
 
 
@@ -69,6 +73,22 @@ async def confirm_password(user: User, password: str) -> None:
             status_code=status.HTTP_400_BAD_REQUEST, detail="La contraseña actual es incorrecta"
         )
     rate_limiter.forget(key)
+
+
+async def check_second_factor(db: AsyncSession, user: User, code: str, request: Request) -> bool:
+    """Spend a TOTP or recovery code. The caller commits."""
+    if totp.is_totp_code(code):
+        # Per account: six digits could be guessed from many addresses at once.
+        key = f"totp:{user.id}"
+    else:
+        # Recovery codes are too long to guess. Limiting them per network keeps a way in for
+        # the owner while someone who knows the password burns the TOTP attempts.
+        key = f"recovery:{user.id}:{client_network(request)}"
+    require_attempt(key)
+    if not await totp.consume_code(db, user, code):
+        return False
+    rate_limiter.forget(key)
+    return True
 
 
 def _encode(user: User, ttl: timedelta, **claims: Any) -> str:
@@ -134,6 +154,15 @@ def set_session_cookie(response: Response, request: Request, token: str) -> None
         max_age=settings.jwt_expire_hours * 3600,
         path="/",
     )
+
+
+async def commit_and_renew_session(
+    db: AsyncSession, user: User, request: Request, response: Response
+) -> None:
+    """Save the pending changes, closing every session of the user except the current one."""
+    end_sessions(user)
+    await db.commit()
+    set_session_cookie(response, request, create_access_token(user))
 
 
 def clear_session_cookie(response: Response) -> None:

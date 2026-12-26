@@ -3,11 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import type { OpdsDevice } from '../types';
-
-function formatDate(value: string | null): string {
-  if (!value) return 'nunca';
-  return new Date(`${value}Z`).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
-}
+import { formatDateTime } from '../utils/format';
 
 /** E-readers allowed into the OPDS catalog, each with its own password. */
 export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
@@ -120,7 +116,7 @@ export function OpdsDevices({ opdsUrl }: { opdsUrl: string }) {
               <div className="min-w-0">
                 <div className="text-sm font-medium truncate">{d.name}</div>
                 <div className="text-xs text-[var(--ink-muted)]">
-                  Agregado {formatDate(d.created_at)} · último uso {formatDate(d.last_used_at)}
+                  Agregado {formatDateTime(d.created_at)} · último uso {formatDateTime(d.last_used_at)}
                 </div>
               </div>
               <button

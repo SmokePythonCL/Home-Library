@@ -4,10 +4,14 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
+from app import auth
 from app.config import settings
 from app.database import init_db, reset_engine
 from app.main import app
 from app.ratelimit import rate_limiter
+
+
+auth.BCRYPT_ROUNDS = 4  # the real cost would dominate the suite
 
 
 @pytest.fixture()

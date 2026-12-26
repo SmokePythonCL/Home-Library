@@ -10,6 +10,8 @@ import httpx
 import jwt
 import pytest
 
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
 from app import cli
 from app.config import settings
 from app.database import init_db, reset_engine
@@ -28,8 +30,10 @@ def _browser(client, ip: str | None = None) -> TestClient:
     """Another browser; with `ip`, one that arrives through the Cloudflare tunnel."""
     if ip is None:
         return TestClient(client.app)
-    headers = {"cf-connecting-ip": ip, "x-forwarded-proto": "https"}
-    return TestClient(client.app, client=("127.0.0.1", 50000), headers=headers, base_url="https://testserver")
+    headers = {"cf-connecting-ip": ip, "x-forwarded-for": ip, "x-forwarded-proto": "https"}
+    # uvicorn wraps the app with this by default, so request.client is already the visitor.
+    app = ProxyHeadersMiddleware(client.app, trusted_hosts="127.0.0.1")
+    return TestClient(app, client=("127.0.0.1", 50000), headers=headers, base_url="https://testserver")
 
 
 def _enable_totp(client) -> tuple[str, list[str]]:
@@ -105,6 +109,17 @@ def test_login_attempts_are_limited_per_network_not_per_account(client):
     assert _browser(client, "2001:db8:1:2::99").post("/api/auth/login", json=CREDENTIALS).status_code == 429
     # The owner is not locked out.
     assert _browser(client, "198.51.100.9").post("/api/auth/login", json=CREDENTIALS).status_code == 200
+
+
+def test_own_login_does_not_reset_the_limit(client):
+    _setup(client)
+    client.post("/api/users", json={"username": "ana", "display_name": "Ana", "password": PASSWORD})
+    ana = _browser(client, "203.0.113.7")
+    for _ in range(9):
+        assert ana.post("/api/auth/login", json={**CREDENTIALS, "password": "nope"}).status_code == 401
+    assert ana.post("/api/auth/login", json={"username": "ana", "password": PASSWORD}).status_code == 200
+    assert ana.post("/api/auth/login", json={**CREDENTIALS, "password": "nope"}).status_code == 401
+    assert ana.post("/api/auth/login", json={**CREDENTIALS, "password": "nope"}).status_code == 429
 
 
 def test_confirming_the_password_is_limited(client):
@@ -202,13 +217,22 @@ def test_totp_login(client):
 
 def test_totp_guesses_are_limited(client):
     _setup(client)
-    secret, _ = _enable_totp(client)
-    browser = _browser(client)
-    challenge = browser.post("/api/auth/login", json=CREDENTIALS).json()["challenge"]
+    secret, recovery = _enable_totp(client)
+    attacker = _browser(client, "203.0.113.7")
+    challenge = attacker.post("/api/auth/login", json=CREDENTIALS).json()["challenge"]
+    wrong = "000000" if _code(secret) != "000000" else "111111"
     for _ in range(10):
-        assert browser.post("/api/auth/login/totp", json={"challenge": challenge, "code": "x"}).status_code == 401
-    res = browser.post("/api/auth/login/totp", json={"challenge": challenge, "code": _code(secret)})
+        res = attacker.post("/api/auth/login/totp", json={"challenge": challenge, "code": wrong})
+        assert res.status_code == 401
+        res = attacker.post("/api/auth/login/totp", json={"challenge": challenge, "code": "x"})
+        assert res.status_code == 401
+    # From any address: the limit is per account.
+    owner = _browser(client, "198.51.100.9")
+    res = owner.post("/api/auth/login/totp", json={"challenge": challenge, "code": _code(secret)})
     assert res.status_code == 429
+    # A recovery code still lets the owner in.
+    res = owner.post("/api/auth/login/totp", json={"challenge": challenge, "code": recovery[0]})
+    assert res.status_code == 200
 
 
 def test_disabling_totp_needs_password_and_code(client):
@@ -224,10 +248,20 @@ def test_disabling_totp_needs_password_and_code(client):
 def test_cli_disables_totp(client):
     _setup(client)
     _enable_totp(client)
-    assert asyncio.run(cli.disable_2fa("Admin")) == 0
-    assert asyncio.run(cli.disable_2fa("nadie")) == 1
+    assert asyncio.run(cli.run("disable-2fa", "Admin")) == 0
+    assert asyncio.run(cli.run("disable-2fa", "nadie")) == 1
     assert client.get("/api/auth/me").status_code == 401
     assert "needs_totp" not in client.post("/api/auth/login", json=CREDENTIALS).json()
+
+
+def test_cli_resets_the_password(client):
+    _setup(client)
+    device = client.post("/api/opds/devices", json={"name": "KOReader"}).json()["password"]
+    assert asyncio.run(cli.run("reset-password", "admin", "another-password")) == 0
+    assert client.get("/api/auth/me").status_code == 401
+    assert _browser(client).get("/opds", headers=_basic("admin", device)).status_code == 401
+    assert client.post("/api/auth/login", json=CREDENTIALS).status_code == 401
+    assert client.post("/api/auth/login", json={**CREDENTIALS, "password": "another-password"}).status_code == 200
 
 
 # --- OPDS devices ---
@@ -266,13 +300,14 @@ def test_opds_devices_belong_to_their_user(client):
     assert ana.delete(f"/api/opds/devices/{device['id']}").status_code == 404
 
 
-def test_opds_guesses_are_limited_even_for_the_right_password(client):
+def test_opds_failures_are_limited_without_locking_out_other_readers(client):
     _setup(client)
     password = client.post("/api/opds/devices", json={"name": "KOReader"}).json()["password"]
     reader = _browser(client)
     for _ in range(10):
         assert reader.get("/opds", headers=_basic("admin", "nope")).status_code == 401
-    assert reader.get("/opds", headers=_basic("admin", password)).status_code == 429
+    assert reader.get("/opds", headers=_basic("admin", "nope")).status_code == 429
+    assert reader.get("/opds", headers=_basic("admin", password)).status_code == 200
 
 
 # --- Migration ---
@@ -303,3 +338,13 @@ def test_migration_gives_each_existing_user_its_own_session_key(tmp_path):
     assert len(set(first)) == 2 and all(len(k) == 32 for k in first)
     asyncio.run(start())
     assert keys() == first  # restarting does not close sessions
+
+    # A start cut short after the first ALTER is completed by the next one.
+    with sqlite3.connect(settings.db_path) as db:
+        for column in ("totp_secret", "totp_enabled", "totp_last_step"):
+            db.execute(f"ALTER TABLE users DROP COLUMN {column}")
+        db.execute("UPDATE users SET session_key = ''")
+    asyncio.run(start())
+    assert len(set(keys())) == 2 and "" not in keys()
+    with sqlite3.connect(settings.db_path) as db:
+        db.execute("SELECT totp_secret, totp_enabled, totp_last_step FROM users")

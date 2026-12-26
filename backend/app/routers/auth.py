@@ -5,11 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import (
     authenticate,
     challenge_user,
+    check_second_factor,
     clear_session_cookie,
+    commit_and_renew_session,
     confirm_password,
     create_access_token,
     create_totp_challenge,
-    end_sessions,
     get_current_user,
     hash_password,
     require_admin,
@@ -18,7 +19,6 @@ from app.auth import (
 from app.config import settings
 from app.database import get_db
 from app.models import User
-from app.ratelimit import rate_limiter, require_attempt
 from app.schemas import (
     ChangePasswordRequest,
     CreateUserRequest,
@@ -114,15 +114,11 @@ async def login_totp(
             status_code=status.HTTP_410_GONE,
             detail="El inicio de sesión venció; ingresa tu contraseña otra vez",
         )
-    # Per account: reaching this step already takes the password.
-    key = f"totp:{user.id}"
-    require_attempt(key)
-    if not await totp.consume_code(db, user, payload.code):
+    if not await check_second_factor(db, user, payload.code, request):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Código incorrecto o ya usado"
         )
     await db.commit()
-    rate_limiter.forget(key)
     set_session_cookie(response, request, create_access_token(user))
     return user
 
@@ -172,11 +168,9 @@ async def change_password(
     """Also closes the other sessions and disconnects MCP assistants and OPDS devices."""
     await confirm_password(current_user, payload.current_password)
     current_user.password_hash = await hash_password(payload.new_password)
-    end_sessions(current_user)
     await revoke_user_tokens(db, current_user.id)
     await opds_devices.revoke_all(db, current_user.id)
-    await db.commit()
-    set_session_cookie(response, request, create_access_token(current_user))
+    await commit_and_renew_session(db, current_user, request, response)
     return {"ok": True}
 
 
@@ -188,9 +182,7 @@ async def logout_all(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, bool]:
     """Close the user's sessions on every other device; this one stays."""
-    end_sessions(current_user)
-    await db.commit()
-    set_session_cookie(response, request, create_access_token(current_user))
+    await commit_and_renew_session(db, current_user, request, response)
     return {"ok": True}
 
 
@@ -224,19 +216,14 @@ async def totp_enable(
 ) -> dict[str, list[str]]:
     if current_user.totp_enabled:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "El segundo factor ya está activo")
-    key = f"totp:{current_user.id}"
-    require_attempt(key)
-    if not await totp.consume_code(db, current_user, payload.code):
+    if not await check_second_factor(db, current_user, payload.code, request):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "Código incorrecto. Revisa que la hora del teléfono sea automática",
         )
     current_user.totp_enabled = True
     codes = await totp.replace_recovery_codes(db, current_user.id)
-    end_sessions(current_user)
-    await db.commit()
-    rate_limiter.forget(key)
-    set_session_cookie(response, request, create_access_token(current_user))
+    await commit_and_renew_session(db, current_user, request, response)
     return {"recovery_codes": codes}
 
 
@@ -251,15 +238,10 @@ async def totp_disable(
     if not current_user.totp_enabled:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "El segundo factor no está activo")
     await confirm_password(current_user, payload.password)
-    key = f"totp:{current_user.id}"
-    require_attempt(key)
-    if not await totp.consume_code(db, current_user, payload.code):
+    if not await check_second_factor(db, current_user, payload.code, request):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Código incorrecto o ya usado")
     await totp.disable(db, current_user)
-    end_sessions(current_user)
-    await db.commit()
-    rate_limiter.forget(key)
-    set_session_cookie(response, request, create_access_token(current_user))
+    await commit_and_renew_session(db, current_user, request, response)
     return {"ok": True}
 
 

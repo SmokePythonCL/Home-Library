@@ -10,8 +10,11 @@ from PIL import Image
 
 from app.config import settings
 from app.schemas import MetadataCandidate
+from app.services.safe_fetch import UnsafeUrlError, fetch_public_url
 
 HTTP_TIMEOUT = 10.0
+MAX_COVER_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 64_000_000
 
 IGNORED_CATEGORIES = {
     "accessible book",
@@ -736,11 +739,18 @@ async def search_metadata_by_text(
     return results
 
 
-def save_cover_bytes(raw_bytes: bytes) -> str | None:
-    """Validate, resize (max height 800px), convert to WebP, and save to covers_dir."""
+def open_image(raw_bytes: bytes) -> Image.Image:
+    """Open an uploaded or downloaded image; ValueError when it is too big to decode safely."""
+    img = Image.open(BytesIO(raw_bytes))  # reads only the header
+    if img.width * img.height > MAX_IMAGE_PIXELS:
+        raise ValueError("La imagen tiene demasiada resolución")
+    return img
+
+
+def _save_cover_sync(raw_bytes: bytes) -> str | None:
     settings.ensure_dirs()
     try:
-        with Image.open(BytesIO(raw_bytes)) as img:
+        with open_image(raw_bytes) as img:
             w, h = img.size
             # Reject 1x1 or tiny placeholder images
             if w < 20 or h < 20:
@@ -753,21 +763,28 @@ def save_cover_bytes(raw_bytes: bytes) -> str | None:
                 new_w = max(1, int(w * ratio))
                 img = img.resize((new_w, max_h), Image.Resampling.LANCZOS)
             filename = f"{uuid.uuid4().hex}.webp"
-            dest = settings.covers_dir / filename
-            img.save(dest, format="WEBP", quality=85, method=4)
+            img.save(settings.covers_dir / filename, format="WEBP", quality=85, method=4)
             return f"/covers/{filename}"
     except Exception:
         return None
 
 
+async def save_cover_bytes(raw_bytes: bytes) -> str | None:
+    """Validate, resize (max height 800px), convert to WebP, and save to covers_dir."""
+    return await asyncio.to_thread(_save_cover_sync, raw_bytes)
+
+
 async def download_and_save_cover(cover_url: str | None) -> str | None:
+    """None when it cannot be downloaded; UnsafeUrlError when the URL is not a public one."""
     if not cover_url:
         return None
+    raw = await fetch_public_url(cover_url, MAX_COVER_BYTES)
+    return await save_cover_bytes(raw) if raw else None
+
+
+async def cache_external_cover(cover_url: str | None) -> str | None:
+    """Like download_and_save_cover, for URLs from catalogs: a bad one just means no cover."""
     try:
-        async with httpx.AsyncClient(follow_redirects=True) as client:
-            resp = await client.get(cover_url, timeout=HTTP_TIMEOUT)
-            if resp.status_code != 200:
-                return None
-            return save_cover_bytes(resp.content)
-    except Exception:
+        return await download_and_save_cover(cover_url)
+    except UnsafeUrlError:
         return None

@@ -22,6 +22,7 @@ from app.schemas import (
 )
 from app.services.book_serializer import load_book_full, serialize_book
 from app.services.metadata import (
+    cache_external_cover,
     download_and_save_cover,
     lookup_isbn_external,
     normalize_isbn,
@@ -32,8 +33,10 @@ from app.services.catalog import BookFilters, query_books
 from app.services.ebooks import delete_ebook_file
 from app.services.book_assist import assist_book
 from app.services.gemini import GeminiError, is_gemini_configured
+from app.services.safe_fetch import UnsafeUrlError
 from app.services.tagging import match_existing_tags
-from app.services.vision import extract_book_from_photo
+from app.services.vision import InvalidImageError, extract_book_from_photo
+from app.uploads import MAX_IMAGE_MB, read_upload
 
 router = APIRouter(prefix="/api/books", tags=["books"])
 
@@ -157,7 +160,7 @@ async def lookup_isbn(
 
     external = await lookup_isbn_external(isbn13, isbn10) if isbn13 else None
     if external and external.cover_url:
-        cached = await download_and_save_cover(external.cover_url)
+        cached = await cache_external_cover(external.cover_url)
         external.cover_url = cached
     return IsbnLookupResponse(
         isbn13=isbn13,
@@ -176,10 +179,8 @@ async def upload_temp_cover(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    cover_path = save_cover_bytes(raw)
+    raw = await read_upload(file, MAX_IMAGE_MB)
+    cover_path = await save_cover_bytes(raw)
     if not cover_path:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Imagen no válida")
     return {"cover_path": cover_path}
@@ -237,7 +238,10 @@ async def upload_temp_cover_from_url(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="La URL debe comenzar con http:// o https://",
         )
-    cover_path = await download_and_save_cover(url)
+    try:
+        cover_path = await download_and_save_cover(url)
+    except UnsafeUrlError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if not cover_path:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -251,13 +255,19 @@ async def extract_photo(
     file: UploadFile = File(...),
     back_file: UploadFile | None = File(default=None),
     isbn: str | None = Form(default=None),
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> PhotoExtractResponse:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    back_raw = await back_file.read() if back_file is not None else None
-    return await extract_book_from_photo(raw, back_raw or None, (isbn or "").strip() or None)
+    if not rate_limiter.allow(f"extract-photo:{current_user.id}", limit=20, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiadas fotos seguidas; espera un minuto",
+        )
+    raw = await read_upload(file, MAX_IMAGE_MB)
+    back_raw = await read_upload(back_file, MAX_IMAGE_MB) if back_file is not None else None
+    try:
+        return await extract_book_from_photo(raw, back_raw, (isbn or "").strip() or None)
+    except InvalidImageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/assist", response_model=BookAssistResponse)
@@ -314,7 +324,7 @@ async def create_book(
         if payload.cover_url.startswith("/covers/"):
             cover_path = payload.cover_url
         else:
-            cover_path = await download_and_save_cover(payload.cover_url)
+            cover_path = await cache_external_cover(payload.cover_url)
 
     book = Book(
         isbn13=isbn13,
@@ -451,8 +461,8 @@ async def upload_cover(
     book = await db.get(Book, book_id)
     if book is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
-    raw = await file.read()
-    cover_path = save_cover_bytes(raw)
+    raw = await read_upload(file, MAX_IMAGE_MB)
+    cover_path = await save_cover_bytes(raw)
     if not cover_path:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Imagen no válida")
     book.cover_path = cover_path

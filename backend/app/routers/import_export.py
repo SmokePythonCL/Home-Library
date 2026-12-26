@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -8,11 +9,13 @@ from app.database import get_db
 from app.models import User
 from app.services.excel import (
     TARGET_FIELDS,
+    InvalidSpreadsheetError,
     commit_import,
     export_catalog,
     parse_tabular_file,
     suggest_mapping,
 )
+from app.uploads import MAX_SPREADSHEET_MB, read_upload
 
 router = APIRouter(prefix="/api", tags=["import-export"])
 
@@ -22,10 +25,11 @@ async def import_preview(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
 ) -> dict:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    headers, rows = parse_tabular_file(file.filename or "upload.xlsx", raw)
+    raw = await read_upload(file, MAX_SPREADSHEET_MB)
+    try:
+        headers, rows = await asyncio.to_thread(parse_tabular_file, file.filename or "upload.xlsx", raw)
+    except InvalidSpreadsheetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if not headers:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -49,9 +53,7 @@ async def import_commit(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
+    raw = await read_upload(file, MAX_SPREADSHEET_MB)
     try:
         mapping = json.loads(mapping_json)
         if not isinstance(mapping, dict):
@@ -62,15 +64,18 @@ async def import_commit(
             detail="Mapeo de columnas inválido",
         )
 
-    return await commit_import(
-        db=db,
-        filename=file.filename or "upload.xlsx",
-        raw_bytes=raw,
-        column_mapping={str(k): str(v) for k, v in mapping.items()},
-        user_id=current_user.id,
-        enrich_isbn=enrich_isbn,
-        default_location_id=default_location_id,
-    )
+    try:
+        return await commit_import(
+            db=db,
+            filename=file.filename or "upload.xlsx",
+            raw_bytes=raw,
+            column_mapping={str(k): str(v) for k, v in mapping.items()},
+            user_id=current_user.id,
+            enrich_isbn=enrich_isbn,
+            default_location_id=default_location_id,
+        )
+    except InvalidSpreadsheetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/export")

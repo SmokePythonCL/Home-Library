@@ -648,10 +648,10 @@ def delete_ebook_file(storage_filename: str) -> None:
             pass
 
 
-def save_parsed_cover(parsed: ParsedEbook) -> str | None:
+async def save_parsed_cover(parsed: ParsedEbook) -> str | None:
     if not parsed.cover_bytes:
         return None
-    return save_cover_bytes(parsed.cover_bytes)
+    return await save_cover_bytes(parsed.cover_bytes)
 
 
 def prepare_epub_for_kindle(path: Path, fallback_language: str | None = None) -> bytes:

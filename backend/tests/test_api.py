@@ -611,7 +611,7 @@ def test_book_assist_proposes_sanitized_changes(client, monkeypatch):
 
     _setup_admin(client)
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
-    cover_path = save_cover_bytes(_jpeg_bytes())
+    cover_path = asyncio.run(save_cover_bytes(_jpeg_bytes()))
     model_json = (
         '{"reply": "Corrijo el autor y agrego el año.", "changes": {'
         '"authors": ["Gabriel García Márquez"], "published_year": 1967, '

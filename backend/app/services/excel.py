@@ -1,9 +1,11 @@
+import asyncio
 import csv
 from io import BytesIO, StringIO
 import json
 import re
 from typing import Any
 import unicodedata
+import zipfile
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill
@@ -12,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import Book, BookTag, Copy, Loan, Location, ReadingLog, Tag
-from app.services.metadata import download_and_save_cover, lookup_isbn_external, normalize_isbn
+from app.services.metadata import cache_external_cover, lookup_isbn_external, normalize_isbn
+
+MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # zip-bomb guard
 
 TARGET_FIELDS = [
     "title",
@@ -75,6 +79,20 @@ def suggest_mapping(headers: list[str]) -> dict[str, str]:
     return mapping
 
 
+class InvalidSpreadsheetError(ValueError):
+    """The file cannot be read as a spreadsheet."""
+
+
+def _open_workbook(raw_bytes: bytes) -> openpyxl.Workbook:
+    try:
+        with zipfile.ZipFile(BytesIO(raw_bytes)) as zf:
+            if sum(info.file_size for info in zf.infolist()) > MAX_UNCOMPRESSED_BYTES:
+                raise InvalidSpreadsheetError("La planilla es demasiado grande al descomprimirla")
+        return openpyxl.load_workbook(BytesIO(raw_bytes), read_only=True, data_only=True)
+    except (zipfile.BadZipFile, KeyError) as exc:
+        raise InvalidSpreadsheetError("El archivo no es un .xlsx válido") from exc
+
+
 def parse_tabular_file(filename: str, raw_bytes: bytes) -> tuple[list[str], list[dict[str, Any]]]:
     lower = filename.lower()
     if lower.endswith(".csv"):
@@ -101,7 +119,7 @@ def parse_tabular_file(filename: str, raw_bytes: bytes) -> tuple[list[str], list
         return headers, data_rows
 
     # Default to .xlsx
-    wb = openpyxl.load_workbook(BytesIO(raw_bytes), read_only=True, data_only=True)
+    wb = _open_workbook(raw_bytes)
     ws = wb.active
     if ws is None:
         return [], []
@@ -151,7 +169,7 @@ async def commit_import(
     enrich_isbn: bool = False,
     default_location_id: int | None = None,
 ) -> dict[str, Any]:
-    headers, rows = parse_tabular_file(filename, raw_bytes)
+    headers, rows = await asyncio.to_thread(parse_tabular_file, filename, raw_bytes)
     if not rows:
         return {"imported_books": 0, "added_copies": 0, "skipped": 0, "errors": []}
 
@@ -254,7 +272,7 @@ async def commit_import(
 
         cover_path = None
         if ext_meta and ext_meta.cover_url:
-            cover_path = await download_and_save_cover(ext_meta.cover_url)
+            cover_path = await cache_external_cover(ext_meta.cover_url)
 
         book = Book(
             isbn13=isbn13 or (ext_meta.isbn13 if ext_meta else None),

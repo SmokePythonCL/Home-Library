@@ -49,7 +49,14 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title=settings.app_name, lifespan=lifespan)
+# The API schema is not published: the app is reachable from the internet.
+app = FastAPI(
+    title=settings.app_name,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 # API Routers
 app.include_router(auth.router)
@@ -71,9 +78,26 @@ settings.ensure_dirs()
 app.mount("/covers", StaticFiles(directory=str(settings.covers_dir)), name="covers")
 
 
-# Serve built PWA static assets if present
-static_root = Path(settings.static_dir)
-if static_root.exists() and (static_root / "index.html").exists():
+def resolve_static_file(static_root: Path, requested: str) -> Path | None:
+    """File inside static_root for a request path, or None.
+
+    `requested` comes decoded from the URL: it may be absolute ("//etc/passwd") or climb
+    with "..", and joining either would escape the directory.
+    """
+    if not requested:
+        return None
+    root = static_root.resolve()
+    try:
+        candidate = (root / requested).resolve()
+        if candidate.is_relative_to(root) and candidate.is_file():
+            return candidate
+    except (OSError, ValueError):  # name too long, NUL byte
+        pass
+    return None
+
+
+def mount_spa(app: FastAPI, static_root: Path) -> None:
+    """Serve the built PWA, falling back to index.html for client-side routes."""
     assets_dir = static_root / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
@@ -82,7 +106,6 @@ if static_root.exists() and (static_root / "index.html").exists():
     async def serve_spa(full_path: str):
         if full_path == "opds" or full_path.startswith(("api/", "covers/", ".well-known/", "opds/")):
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = static_root / full_path
         no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}
         # The SPA hosts the OAuth consent page: never let other sites frame it (clickjacking).
         spa_headers = {
@@ -90,13 +113,20 @@ if static_root.exists() and (static_root / "index.html").exists():
             "Content-Security-Policy": "frame-ancestors 'none'",
             "X-Frame-Options": "DENY",
         }
-        if full_path and candidate.is_file():
-            if candidate.suffix == ".html":
+        static_file = resolve_static_file(static_root, full_path)
+        if static_file is not None:
+            if static_file.suffix == ".html":
                 # Also when the service worker precaches /index.html directly.
                 headers = spa_headers
-            elif candidate.name in no_cache_names or full_path.startswith("workbox-"):
+            elif static_file.name in no_cache_names or static_file.name.startswith("workbox-"):
                 headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
             else:
                 headers = {}
-            return FileResponse(candidate, headers=headers)
+            return FileResponse(static_file, headers=headers)
         return FileResponse(static_root / "index.html", headers=spa_headers)
+
+
+# Serve built PWA static assets if present
+_static_root = Path(settings.static_dir)
+if (_static_root / "index.html").exists():
+    mount_spa(app, _static_root)

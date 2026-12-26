@@ -2,11 +2,13 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { cspPlugin } from './csp';
 
 const apiTarget = process.env.API_PROXY_TARGET || 'http://localhost:8000';
 
 export default defineConfig({
   plugins: [
+    cspPlugin(),
     react(),
     tailwindcss(),
     VitePWA({

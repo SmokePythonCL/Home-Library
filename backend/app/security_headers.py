@@ -1,31 +1,12 @@
-"""Security headers for every response. Plain ASGI, so file downloads are not buffered."""
+"""Security headers for every response. Plain ASGI, so file downloads are not buffered.
+
+The content policy (script-src and the rest) lives in the page itself, see frontend/csp.ts. The
+service worker keeps serving index.html with the headers it had when it was cached, so a policy
+sent only here would not reach the installed app.
+"""
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-TURNSTILE_ORIGIN = "https://challenges.cloudflare.com"
-
-# The reader renders each book chapter in a same-origin blob: iframe, which inherits this policy:
-# script-src without blob: or 'unsafe-inline' is what keeps an EPUB from running code.
-CSP = "; ".join(
-    (
-        "default-src 'self'",
-        f"script-src 'self' {TURNSTILE_ORIGIN}",
-        f"frame-src blob: {TURNSTILE_ORIGIN}",
-        "style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com",
-        "font-src 'self' blob: data: https://fonts.gstatic.com",
-        # https: covers proposed by external catalogs are shown before being saved.
-        "img-src 'self' data: blob: https:",
-        "media-src 'self' data: blob:",
-        "connect-src 'self' blob:",
-        "worker-src 'self' blob:",
-        "object-src 'none'",
-        "base-uri 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-    )
-)
-
 
 class SecurityHeadersMiddleware:
     def __init__(self, app: ASGIApp) -> None:
@@ -47,7 +28,7 @@ class SecurityHeadersMiddleware:
                 headers.setdefault(
                     "Permissions-Policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
                 )
-                headers.setdefault("Content-Security-Policy", CSP)
+                headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
                 if https:
                     headers.setdefault("Strict-Transport-Security", "max-age=31536000")
             await send(message)

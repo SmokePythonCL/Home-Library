@@ -14,7 +14,9 @@ from app.services.safe_fetch import UnsafeUrlError, fetch_public_url
 
 HTTP_TIMEOUT = 10.0
 MAX_COVER_BYTES = 10 * 1024 * 1024
-MAX_IMAGE_PIXELS = 64_000_000
+MAX_IMAGE_PIXELS = 70_000_000  # a 64 MP phone photo is slightly over 64 million
+# What browsers and book catalogs use; the other decoders in Pillow are only attack surface.
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "AVIF")
 
 IGNORED_CATEGORIES = {
     "accessible book",
@@ -542,12 +544,13 @@ async def fetch_biblioteca_nacional(
     query_isbn = isbn13 or isbn10
     if not query_isbn:
         return None
-    base = "https://descubre.bibliotecanacional.cl/primo_library/libweb/webservices/rest/v1"
+    site = "https://descubre.bibliotecanacional.cl/"
+    base = f"{site}primo_library/libweb/webservices/rest/v1"
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     try:
-        async with httpx.AsyncClient(
-            verify=False, follow_redirects=True, timeout=8.0, headers=headers
-        ) as client:
+        # verify=False: the site does not send its intermediate certificate. Whoever tampers with
+        # the answer must at least not be able to send this server anywhere else.
+        async with httpx.AsyncClient(verify=False, timeout=8.0, headers=headers) as client:
             jwt_resp = await client.get(
                 f"{base}/guestJwt/BNC",
                 params={"isGuest": "true", "lang": "es_CL", "viewId": "BNC"},
@@ -576,7 +579,7 @@ async def fetch_biblioteca_nacional(
                 return None
 
             doc_url = docs[0].get("@id")
-            if not doc_url:
+            if not doc_url or not str(httpx.URL(doc_url)).startswith(site):
                 return None
             full_resp = await client.get(doc_url, headers=auth_headers)
             if full_resp.status_code != 200:
@@ -741,7 +744,7 @@ async def search_metadata_by_text(
 
 def open_image(raw_bytes: bytes) -> Image.Image:
     """Open an uploaded or downloaded image; ValueError when it is too big to decode safely."""
-    img = Image.open(BytesIO(raw_bytes))  # reads only the header
+    img = Image.open(BytesIO(raw_bytes), formats=IMAGE_FORMATS)  # reads only the header
     if img.width * img.height > MAX_IMAGE_PIXELS:
         raise ValueError("La imagen tiene demasiada resolución")
     return img

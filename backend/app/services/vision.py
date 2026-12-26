@@ -3,6 +3,7 @@ import base64
 from io import BytesIO
 import json
 import re
+import threading
 from typing import Any
 
 import httpx
@@ -22,6 +23,7 @@ from app.services.metadata import (
 )
 
 _ocr_engine: Any = None
+_ocr_lock = threading.Lock()
 
 
 class InvalidImageError(ValueError):
@@ -153,22 +155,24 @@ def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]
 
 
 def run_rapidocr(raw_bytes: bytes) -> tuple[MetadataCandidate, str]:
-    img = _prepare_image(raw_bytes)
-    np_img = np.array(img)
-    engine = get_ocr_engine()
-    result, _ = engine(np_img)
+    np_img = np.array(_prepare_image(raw_bytes))
+    with _ocr_lock:  # one at a time: it loads the models once and uses every core
+        result, _ = get_ocr_engine()(np_img)
     blocks = result or []
     return _heuristic_from_ocr_blocks(blocks)
+
+
+def _jpeg_base64(raw_bytes: bytes) -> str:
+    buf = BytesIO()
+    _prepare_image(raw_bytes, max_dim=1280).save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 async def run_vlm(raw_bytes: bytes) -> tuple[MetadataCandidate, str] | None:
     if not is_vlm_configured():
         return None
 
-    img = _prepare_image(raw_bytes, max_dim=1280)
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=85)
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    b64 = await asyncio.to_thread(_jpeg_base64, raw_bytes)
 
     base_url = settings.local_vlm_base_url.rstrip("/")
     endpoint = f"{base_url}/v1/chat/completions"

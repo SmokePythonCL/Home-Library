@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException, UploadFile, status
 
-MAX_IMAGE_MB = 15
+MAX_IMAGE_MB = 25
 MAX_SPREADSHEET_MB = 15
 _READ_CHUNK = 1024 * 1024
 

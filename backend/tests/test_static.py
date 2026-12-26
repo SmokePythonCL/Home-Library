@@ -66,10 +66,7 @@ def test_security_headers(client):
     assert page["x-frame-options"] == "DENY"
     assert page["x-content-type-options"] == "nosniff"
     assert "max-age" in page["strict-transport-security"]
-    csp = dict(part.split(" ", 1) for part in page["content-security-policy"].split("; "))
-    assert csp["frame-ancestors"] == "'none'"
-    # Either of these would let an EPUB run scripts with the reader's session.
-    assert "blob:" not in csp["script-src"] and "unsafe-inline" not in csp["script-src"]
+    assert page["content-security-policy"] == "frame-ancestors 'none'"
     assert "strict-transport-security" not in client.get("/api/health").headers
 
 

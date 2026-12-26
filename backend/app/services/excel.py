@@ -1,6 +1,7 @@
 import asyncio
 import csv
 from io import BytesIO, StringIO
+from itertools import islice
 import json
 import re
 from typing import Any
@@ -16,6 +17,8 @@ from sqlalchemy.orm import selectinload
 from app.models import Book, BookTag, Copy, Loan, Location, ReadingLog, Tag
 from app.services.metadata import cache_external_cover, lookup_isbn_external, normalize_isbn
 
+MAX_COLUMNS = 100
+MAX_ROWS = 20_000
 MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # zip-bomb guard
 
 TARGET_FIELDS = [
@@ -83,60 +86,51 @@ class InvalidSpreadsheetError(ValueError):
     """The file cannot be read as a spreadsheet."""
 
 
-def _open_workbook(raw_bytes: bytes) -> openpyxl.Workbook:
+def _read_csv(raw_bytes: bytes) -> list[list[Any]]:
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
     try:
-        with zipfile.ZipFile(BytesIO(raw_bytes)) as zf:
-            if sum(info.file_size for info in zf.infolist()) > MAX_UNCOMPRESSED_BYTES:
-                raise InvalidSpreadsheetError("La planilla es demasiado grande al descomprimirla")
-        return openpyxl.load_workbook(BytesIO(raw_bytes), read_only=True, data_only=True)
-    except (zipfile.BadZipFile, KeyError) as exc:
-        raise InvalidSpreadsheetError("El archivo no es un .xlsx válido") from exc
+        dialect = csv.Sniffer().sniff(text[:2048], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    return [row[:MAX_COLUMNS] for row in islice(csv.reader(StringIO(text), dialect), MAX_ROWS + 1)]
+
+
+def _read_xlsx(raw_bytes: bytes) -> list[list[Any]]:
+    with zipfile.ZipFile(BytesIO(raw_bytes)) as zf:
+        if sum(info.file_size for info in zf.infolist()) > MAX_UNCOMPRESSED_BYTES:
+            raise InvalidSpreadsheetError("La planilla es demasiado grande al descomprimirla")
+    wb = openpyxl.load_workbook(BytesIO(raw_bytes), read_only=True, data_only=True)
+    try:
+        if wb.active is None:
+            return []
+        # Bounded: one cell in the last column makes openpyxl fill 16.384 per row.
+        rows = wb.active.iter_rows(values_only=True, max_col=MAX_COLUMNS, max_row=MAX_ROWS + 1)
+        return [list(row) for row in rows]
+    finally:
+        wb.close()
 
 
 def parse_tabular_file(filename: str, raw_bytes: bytes) -> tuple[list[str], list[dict[str, Any]]]:
-    lower = filename.lower()
-    if lower.endswith(".csv"):
-        text = raw_bytes.decode("utf-8-sig", errors="replace")
-        sample = text[:2048]
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        except csv.Error:
-            dialect = csv.excel
-        reader = csv.reader(StringIO(text), dialect)
-        rows = list(reader)
-        if not rows:
-            return [], []
-        headers = [str(h).strip() or f"Columna {i + 1}" for i, h in enumerate(rows[0])]
-        data_rows: list[dict[str, Any]] = []
-        for row in rows[1:]:
-            if not any(str(cell).strip() for cell in row):
-                continue
-            record = {
-                headers[i]: (str(row[i]).strip() if i < len(row) else "")
-                for i in range(len(headers))
-            }
-            data_rows.append(record)
-        return headers, data_rows
+    try:
+        rows = (_read_csv if filename.lower().endswith(".csv") else _read_xlsx)(raw_bytes)
+    except InvalidSpreadsheetError:
+        raise
+    except Exception as exc:  # each layer (zip, XML, openpyxl, csv) fails in its own way
+        raise InvalidSpreadsheetError("No se pudo leer la planilla; revisa que no esté dañada") from exc
+    if not rows:
+        return [], []
+    if len(rows) > MAX_ROWS:
+        raise InvalidSpreadsheetError(f"La planilla supera las {MAX_ROWS} filas; divídela en partes")
 
-    # Default to .xlsx
-    wb = _open_workbook(raw_bytes)
-    ws = wb.active
-    if ws is None:
-        return [], []
-    all_rows = list(ws.iter_rows(values_only=True))
-    wb.close()
-    if not all_rows:
-        return [], []
-    headers = [str(h).strip() if h is not None else f"Columna {i + 1}" for i, h in enumerate(all_rows[0])]
-    data_rows = []
-    for row in all_rows[1:]:
-        if not any(cell is not None and str(cell).strip() != "" for cell in row):
-            continue
-        record = {
-            headers[i]: (str(row[i]).strip() if i < len(row) and row[i] is not None else "")
-            for i in range(len(headers))
-        }
-        data_rows.append(record)
+    header = [str(h).strip() if h is not None else "" for h in rows[0]]
+    while header and not header[-1]:
+        header.pop()  # padding up to the last column
+    headers = [h or f"Columna {i + 1}" for i, h in enumerate(header)]
+    data_rows: list[dict[str, Any]] = []
+    for row in rows[1:]:
+        cells = ["" if cell is None else str(cell).strip() for cell in row]
+        if any(cells):
+            data_rows.append({h: cells[i] if i < len(cells) else "" for i, h in enumerate(headers)})
     return headers, data_rows
 
 

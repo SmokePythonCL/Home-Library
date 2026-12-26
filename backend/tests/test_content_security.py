@@ -100,12 +100,13 @@ def test_redirects_are_checked_too(dns):
     assert _fetch("https://covers.example/a.jpg", lambda _r: httpx.Response(302, headers={"location": "/a.jpg"})) is None
 
 
-def test_falls_back_to_the_next_address(dns):
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+def test_falls_back_to_the_next_address(dns, error):
     dns["covers.example"] = ["2606:4700::1", PUBLIC]
 
     def handler(request):
         if request.url.host != PUBLIC:
-            raise httpx.ConnectError("sin IPv6")
+            raise error("sin IPv6")
         return _ok()
 
     assert _fetch("https://covers.example/a.jpg", handler) == b"img"

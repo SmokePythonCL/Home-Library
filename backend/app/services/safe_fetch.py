@@ -46,7 +46,9 @@ async def _get(
     another site on the same CDN would reuse one whose certificate was checked for the first.
     trust_env=False because a proxy from the environment would resolve the name on its own.
     """
-    async with httpx.AsyncClient(timeout=8.0, trust_env=False, transport=transport) as client:
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(8.0, connect=4.0), trust_env=False, transport=transport
+    ) as client:
         request = client.build_request(
             "GET",
             target.copy_with(host=address, username=None, password=None),
@@ -87,7 +89,7 @@ async def _fetch(url: str, max_bytes: int, transport: httpx.AsyncBaseTransport |
             try:
                 result = await _get(target, address, max_bytes, transport)
                 break
-            except httpx.ConnectError:
+            except (httpx.ConnectError, httpx.ConnectTimeout):
                 # Typically IPv6 listed first on a server without IPv6.
                 if i == len(addresses) - 1:
                     raise

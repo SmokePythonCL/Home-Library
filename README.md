@@ -86,7 +86,8 @@ docker compose up -d --build
 El flujo [.github/workflows/deploy.yml](.github/workflows/deploy.yml) ejecuta automáticamente en cada `push` a `main`:
 1. **Pruebas Backend (`pytest`)** y **Build Frontend (`npm run build`)**.
 2. **Build multi-arquitectura (`linux/arm64`, `linux/amd64`)** publicado en `ghcr.io/smokepythoncl/home-library:latest`.
-3. **Despliegue automático por Tailscale SSH** (`100.68.42.14`) copiando [docker-compose.prod.yml](docker-compose.prod.yml) (configurado con `network_mode: host` para Docker `--bridge=none` en el Edge 50 Pro).
+3. **Despliegue automático por Tailscale SSH** (`100.68.42.14`) copiando [docker-compose.prod.yml](docker-compose.prod.yml) (configurado con `network_mode: host` para Docker `--bridge=none` en el Edge 50 Pro). El contenedor corre sin root (UID 5010), así que `./data` debe pertenecerle: en una instalación nueva, `mkdir -p data && chown -R 5010:5010 data`.
+4. **Versiones fijas**: la imagen instala `backend/requirements.lock`. Tras cambiar `requirements.txt`, regenéralo con el comando de su cabecera. Una auditoría semanal avisa de vulnerabilidades conocidas.
 
 ### Configuración inicial en el servidor
 

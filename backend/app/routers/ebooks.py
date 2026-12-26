@@ -15,6 +15,7 @@ from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models import Book, BookTag, Ebook, EbookBookmark, EbookProgress, ReadingLog, User
+from app.ratelimit import rate_limiter
 from app.schemas import (
     ContinueReadingItem,
     EbookBookmarkCreate,
@@ -44,7 +45,6 @@ from app.services.kindle import (
     KindleDeliveryError,
     send_ebook_to_kindle,
 )
-from app.services.oauth import rate_limiter
 from app.services.tagging import match_existing_tags
 
 router = APIRouter(prefix="/api", tags=["ebooks"])

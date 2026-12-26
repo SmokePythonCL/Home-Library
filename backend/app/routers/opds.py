@@ -13,17 +13,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth import decode_access_token, verify_password
+from app.auth import session_user
 from app.config import settings
 from app.database import get_db
 from app.models import Book, BookTag, Ebook, Tag, User
+from app.ratelimit import client_network, require_attempt
+from app.services import opds_devices
 from app.services.ebooks import (
     SUPPORTED_FORMATS,
     mime_for_format,
     resolve_ebook_path,
     slugify_download_name,
 )
-from app.services.oauth import client_ip, rate_limiter
 from app.services.opds import (
     ACQ_MIME,
     NAV_MIME,
@@ -55,45 +56,26 @@ async def get_opds_user(
     hl_session: str | None = Cookie(default=None, alias=settings.cookie_name),
 ) -> User:
     # 1. Reuse browser session cookie if present
-    if hl_session:
-        payload = decode_access_token(hl_session)
-        if payload and "sub" in payload:
-            try:
-                uid = int(payload["sub"])
-                user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-                if user is not None:
-                    return user
-            except ValueError:
-                pass
+    user = await session_user(db, hl_session)
+    if user is not None:
+        return user
 
-    # 2. HTTP Basic Auth (standard in KOReader / Moon+ / PocketBook)
+    # 2. HTTP Basic with a device password (KOReader / Moon+ / PocketBook). The account's own
+    # password is refused: it would bypass the captcha and the second factor of the login.
     auth_header = request.headers.get("authorization", "")
     if not auth_header.lower().startswith("basic "):
         raise _unauthorized()
 
-    ip = client_ip(request)
     try:
-        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-        username, password = decoded.split(":", 1)
-    except Exception:
-        if not rate_limiter.allow(f"opds_fail:{ip}", limit=15, window_seconds=300):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos fallidos",
-            )
+        username, password = base64.b64decode(auth_header[6:].strip()).decode("utf-8").split(":", 1)
+    except ValueError:
+        username = password = ""
+    user = await opds_devices.user_for_device(db, username, password)
+    if user is None:
+        # Only failures count: the passwords are 80 random bits, and a reader left with a
+        # revoked one must not lock out the others at home.
+        require_attempt(f"opds:{client_network(request)}")
         raise _unauthorized()
-
-    user = (
-        await db.execute(select(User).where(User.username == username.strip().lower()))
-    ).scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
-        if not rate_limiter.allow(f"opds_fail:{ip}", limit=15, window_seconds=300):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos fallidos",
-            )
-        raise _unauthorized()
-
     return user
 
 

@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Public HTTPS origin (e.g. https://biblioteca.example.com) used as OAuth issuer and MCP resource
     public_url: str = ""
 
+    # Cloudflare Turnstile on logins that arrive through the tunnel; empty = no captcha
+    turnstile_site_key: str = ""
+    turnstile_secret: str = ""
+
     # Digital books & Send-to-Kindle (SMTP)
     max_ebook_mb: int = 150
     smtp_host: str = ""

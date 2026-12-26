@@ -48,9 +48,11 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
 - **Libros digitales multi-formato, Lector integrado, Send-to-Kindle y OPDS**:
   - Sube **EPUB, PDF, AZW3, MOBI, CBZ y FB2** sobre el mismo catálogo híbrido (solo físico, solo digital o ambos), con extracción automática de metadatos y portada.
   - Lector integrado en pantalla completa (`foliate-js` + `pdfjs-dist`) con TOC, temas Claro/Sepia/Oscuro, tipografía/zoom y progreso sincronizado por usuario.
-  - Envío en 1 clic a Kindle por SMTP (EPUB con saneamiento UTF-8 y PDF) y catálogo **OPDS 1.2** (`/opds`) para KOReader y apps compatibles. Ver [docs/EBOOKS_SETUP.md](docs/EBOOKS_SETUP.md).
+  - Envío en 1 clic a Kindle por SMTP (EPUB con saneamiento UTF-8 y PDF) y catálogo **OPDS 1.2** (`/opds`) para KOReader y apps compatibles, con una contraseña por dispositivo. Ver [docs/EBOOKS_SETUP.md](docs/EBOOKS_SETUP.md).
 - **Multiusuario familiar**:
   - Asistente inicial para crear la cuenta administradora; gestión de usuarios (`admin` / `member`) con contraseñas en `bcrypt` y sesiones JWT en cookie `httpOnly`.
+  - Verificación en dos pasos (TOTP) opcional con códigos de recuperación, cierre de otras sesiones, límite de intentos y captcha opcional. Si alguien pierde su teléfono y sus códigos: `docker exec libreria-digital python -m app.cli disable-2fa <usuario>`. Para una contraseña olvidada: `docker exec -it libreria-digital python -m app.cli reset-password <usuario>`.
+  - Detrás de un túnel usa `docker-compose.prod.yml` (red del host): con la red bridge de `docker-compose.yml` todas las visitas llegan con la misma IP y comparten el límite de intentos.
 
 ---
 
@@ -114,6 +116,7 @@ mkdir -p ~/home-library && cd ~/home-library
 | `SECRET_KEY` | Clave secreta para firmar tokens JWT | *(obligatorio cambiar en prod)* |
 | `APP_NAME` | Título de la aplicación | `Librería Digital` |
 | `DATA_DIR` | Ruta de datos dentro del contenedor | `/data` |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | Captcha en el login desde internet (no en la red local) | *(vacío = sin captcha)* |
 | `PUBLIC_URL` | URL pública HTTPS; issuer OAuth y resource del MCP | *(vacío = se infiere de los headers)* |
 | `PORT` | Puerto expuesto en `docker-compose.yml` | `8080` |
 | `GOOGLE_BOOKS_API_KEY` | API key opcional para mayor cuota en Google Books | *(vacío)* |

@@ -155,6 +155,16 @@ FTS_SETUP_STATEMENTS = [
 ]
 
 
+# There are no migrations: columns added to `users` after its first release.
+ADDED_USER_COLUMNS = {
+    "kindle_email": "VARCHAR(255)",
+    "session_key": "VARCHAR(32) NOT NULL DEFAULT ''",
+    "totp_secret": "VARCHAR(64)",
+    "totp_enabled": "BOOLEAN NOT NULL DEFAULT 0",
+    "totp_last_step": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
 async def init_db() -> None:
     """Create all tables and FTS5 virtual table + triggers."""
     import app.models  # noqa: F401 - ensure models are registered
@@ -164,8 +174,14 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         user_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()}
-        if "kindle_email" not in user_cols:
-            await conn.execute(text("ALTER TABLE users ADD COLUMN kindle_email VARCHAR(255)"))
+        # Column by column: SQLite commits each ALTER on its own, so a start that was cut
+        # short must be able to pick up where it left off.
+        for name, ddl in ADDED_USER_COLUMNS.items():
+            if name not in user_cols:
+                await conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
+        await conn.execute(
+            text("UPDATE users SET session_key = lower(hex(randomblob(16))) WHERE session_key = ''")
+        )
         for stmt in FTS_SETUP_STATEMENTS:
             await conn.execute(text(stmt))
         await seed_common_tags(conn)

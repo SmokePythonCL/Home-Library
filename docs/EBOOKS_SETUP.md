@@ -41,8 +41,12 @@ SMTP_MAX_ATTACHMENT_MB=25
 
 ## 3. Catálogo OPDS 1.2 (KOReader y apps de lectura)
 
-La biblioteca expone un catálogo **OPDS 1.2** en `/opds` autenticado con **HTTP Basic Auth** usando tu mismo usuario y contraseña de Librería Digital.
+La biblioteca expone un catálogo **OPDS 1.2** en `/opds` autenticado con **HTTP Basic Auth**. Cada lector usa tu usuario y **su propia contraseña**: la de tu cuenta no sirve aquí, porque se saltaría el captcha y la verificación en dos pasos. Sin dispositivos agregados, el catálogo queda cerrado.
+
+1. En **Ajustes → Kindle y catálogo OPDS**, escribe un nombre (por ejemplo «Kobo») y pulsa **Agregar dispositivo**.
+2. Copia la contraseña en el lector; se muestra una sola vez. Mayúsculas, espacios y guiones no importan.
+3. Si pierdes el lector, quítalo ahí mismo. Cambiar la contraseña de tu cuenta también los desconecta a todos.
 
 - **URL**: `https://tu-dominio.cl/opds` (copiable en **Ajustes → Kindle y catálogo OPDS**).
-- **KOReader**: Menú → *Buscar* → *Catálogo OPDS* → `+` → pega la URL, usuario y contraseña.
+- **KOReader**: Menú → *Buscar* → *Catálogo OPDS* → `+` → pega la URL, tu usuario y la contraseña del dispositivo.
 - **Cloudflare Access**: si el hostname está detrás de Cloudflare Access, agrega una regla **Bypass** para `/opds*` (igual que para `/api/mcp`). Las portadas del feed se sirven en `/opds/cover/{book_id}` con Basic Auth, por lo que cargan normalmente en KOReader.

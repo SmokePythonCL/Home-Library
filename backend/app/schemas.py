@@ -5,12 +5,16 @@ from pydantic import BaseModel, Field
 
 
 # --- Auth & Users ---
+MIN_PASSWORD_LENGTH = 10
+
+
 class UserPublic(BaseModel):
     id: int
     username: str
     display_name: str
     role: Literal["admin", "member"]
     kindle_email: str | None = None
+    totp_enabled: bool = False
     created_at: datetime | None = None
 
     model_config = {"from_attributes": True}
@@ -23,24 +27,66 @@ class UserPreferencesUpdate(BaseModel):
 class SetupRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
     display_name: str = Field(min_length=1, max_length=120)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
 
 class LoginRequest(BaseModel):
-    username: str
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=128)
+    captcha_token: str | None = None
+
+
+class TotpChallenge(BaseModel):
+    """The password was right; the second factor is still missing."""
+
+    needs_totp: Literal[True] = True
+    challenge: str
+
+
+class TotpLoginRequest(BaseModel):
+    challenge: str = Field(max_length=1024)
+    code: str = Field(max_length=20)
+
+
+class PasswordConfirmation(BaseModel):
+    password: str = Field(max_length=128)
+
+
+class TotpCode(BaseModel):
+    code: str = Field(max_length=20)
+
+
+class TotpDisableRequest(PasswordConfirmation, TotpCode):
+    pass
+
+
+class OpdsDeviceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class OpdsDeviceOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime | None = None
+    last_used_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class OpdsDeviceCreated(OpdsDeviceOut):
     password: str
 
 
 class CreateUserRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
     display_name: str = Field(min_length=1, max_length=120)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
     role: Literal["admin", "member"] = "member"
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(min_length=6, max_length=128)
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
 
 # --- Locations & Tags ---

@@ -1,7 +1,9 @@
 from datetime import date, datetime
 import json
+import secrets
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Float,
@@ -26,11 +28,41 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="member")
     kindle_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Carried by every session token: changing it closes them all. Random and not a counter, so
+    # a token of a deleted user is worthless even if SQLite hands the id to someone new.
+    session_key: Mapped[str] = mapped_column(String(32), default=lambda: secrets.token_hex(16))
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     reading_logs: Mapped[list["ReadingLog"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+
+
+class UserRecoveryCode(Base):
+    """Single-use code that replaces the second factor; only its hash is stored."""
+
+    __tablename__ = "user_recovery_codes"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class OpdsDevice(Base):
+    """An e-reader with its own password, valid only for the OPDS catalog."""
+
+    __tablename__ = "opds_devices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Location(Base):

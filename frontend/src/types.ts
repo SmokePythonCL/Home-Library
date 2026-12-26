@@ -4,7 +4,21 @@ export interface User {
   display_name: string;
   role: 'admin' | 'member';
   kindle_email?: string | null;
+  totp_enabled?: boolean;
   created_at?: string;
+}
+
+/** The password was right; the second factor is still missing. */
+export interface TotpChallenge {
+  needs_totp: true;
+  challenge: string;
+}
+
+export interface OpdsDevice {
+  id: number;
+  name: string;
+  created_at: string | null;
+  last_used_at: string | null;
 }
 
 export interface LocationItem {

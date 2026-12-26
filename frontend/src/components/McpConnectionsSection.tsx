@@ -2,11 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, PlugZap, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { McpConnection } from '../types';
-
-function formatDate(value: string | null): string {
-  if (!value) return 'nunca';
-  return new Date(`${value}Z`).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
-}
+import { formatDateTime } from '../utils/format';
 
 export function McpConnectionsSection() {
   const [connections, setConnections] = useState<McpConnection[] | null>(null);
@@ -89,7 +85,7 @@ export function McpConnectionsSection() {
                   )}
                 </div>
                 <div className="text-xs text-[var(--ink-muted)]">
-                  Autorizada {formatDate(c.created_at)} · último uso {formatDate(c.last_used_at)}
+                  Autorizada {formatDateTime(c.created_at)} · último uso {formatDateTime(c.last_used_at)}
                 </div>
               </div>
               <button

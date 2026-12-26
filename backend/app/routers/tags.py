@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import BookTag, Tag, User
+from app.ratelimit import rate_limiter
 from app.schemas import (
     CategorizeApplied,
     CategorizeApply,
@@ -14,7 +15,6 @@ from app.schemas import (
     TagOut,
 )
 from app.services.gemini import GeminiError, is_gemini_configured
-from app.services.oauth import rate_limiter
 from app.services.tagging import (
     apply_categorization,
     preview_categorization,

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Mail, Rss, Tablet } from 'lucide-react';
+import { CheckCircle2, Mail, Rss, Tablet } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { CopyButton } from './CopyButton';
+import { OpdsDevices } from './OpdsDevices';
 import type { KindleStatus } from '../types';
 
 export function KindleOpdsSection() {
@@ -11,7 +13,6 @@ export function KindleOpdsSection() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setKindleEmail(user?.kindle_email || '');
@@ -34,17 +35,6 @@ export function KindleOpdsSection() {
       setErr(error instanceof Error ? error.message : 'Error al guardar correo');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleCopyOpds = async () => {
-    if (!status?.opds_url) return;
-    try {
-      await navigator.clipboard.writeText(status.opds_url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -122,18 +112,9 @@ export function KindleOpdsSection() {
             <code className="flex-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-xs truncate">
               {status.opds_url}
             </code>
-            <button
-              type="button"
-              onClick={handleCopyOpds}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium shrink-0"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-[var(--sage)]" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copiada' : 'Copiar'}
-            </button>
+            <CopyButton text={status.opds_url} />
           </div>
-          <p className="text-[11px] text-[var(--ink-muted)]">
-            Inicia sesión en tu lector con tu mismo usuario y contraseña de Librería Digital (HTTP Basic Auth).
-          </p>
+          <OpdsDevices opdsUrl={status.opds_url} />
         </div>
       )}
     </section>

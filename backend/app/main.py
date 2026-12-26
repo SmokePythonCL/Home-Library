@@ -72,6 +72,7 @@ app.include_router(search.router)
 app.include_router(oauth.router)
 app.include_router(mcp.router)
 app.include_router(opds.router)
+app.include_router(opds.devices_router)
 
 # Serve cached local book covers
 settings.ensure_dirs()

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Copy, Mail, Rss, Tablet } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { OpdsDevices } from './OpdsDevices';
 import type { KindleStatus } from '../types';
 
 export function KindleOpdsSection() {
@@ -131,9 +132,7 @@ export function KindleOpdsSection() {
               {copied ? 'Copiada' : 'Copiar'}
             </button>
           </div>
-          <p className="text-[11px] text-[var(--ink-muted)]">
-            Inicia sesión en tu lector con tu mismo usuario y contraseña de Librería Digital (HTTP Basic Auth).
-          </p>
+          <OpdsDevices opdsUrl={status.opds_url} />
         </div>
       )}
     </section>

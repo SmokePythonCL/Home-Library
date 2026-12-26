@@ -166,6 +166,15 @@ async def init_db() -> None:
         user_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()}
         if "kindle_email" not in user_cols:
             await conn.execute(text("ALTER TABLE users ADD COLUMN kindle_email VARCHAR(255)"))
+        if "session_key" not in user_cols:
+            for column in (
+                "session_key VARCHAR(32) NOT NULL DEFAULT ''",
+                "totp_secret VARCHAR(64)",
+                "totp_enabled BOOLEAN NOT NULL DEFAULT 0",
+                "totp_last_step INTEGER NOT NULL DEFAULT 0",
+            ):
+                await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column}"))
+            await conn.execute(text("UPDATE users SET session_key = lower(hex(randomblob(16)))"))
         for stmt in FTS_SETUP_STATEMENTS:
             await conn.execute(text(stmt))
         await seed_common_tags(conn)

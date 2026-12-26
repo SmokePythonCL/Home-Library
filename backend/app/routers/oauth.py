@@ -21,20 +21,19 @@ from sqlalchemy.orm import selectinload
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import OAuthClient, OAuthCode, OAuthToken, User
+from app.ratelimit import client_network, rate_limiter
 from app.services.oauth import (
     ACCESS_TOKEN_TTL,
     CODE_TTL,
     GRANT_MAX_LIFETIME,
     REFRESH_TOKEN_TTL,
     SCOPE,
-    client_ip,
     cors_headers,
     generate_token,
     hash_token,
     is_valid_code_challenge,
     is_valid_redirect_uri,
     public_origin,
-    rate_limiter,
     resource_url,
     safe_equal,
     utcnow,
@@ -120,7 +119,7 @@ async def post_preflight() -> Response:
 
 @router.post("/api/oauth/register")
 async def register_client(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
-    if not rate_limiter.allow(f"oauth-register:{client_ip(request)}", 20, 60):
+    if not rate_limiter.allow(f"oauth-register:{client_network(request)}", 20, 60):
         return _oauth_error("invalid_request", "Demasiadas solicitudes", 429)
     try:
         payload = ClientRegistration.model_validate(await request.json())
@@ -292,7 +291,7 @@ def _token_response(access: str, refresh: str) -> JSONResponse:
 
 @router.post("/api/oauth/token")
 async def token(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
-    if not rate_limiter.allow(f"oauth-token:{client_ip(request)}", 30, 60):
+    if not rate_limiter.allow(f"oauth-token:{client_network(request)}", 30, 60):
         return _oauth_error("invalid_request", "Demasiadas solicitudes", 429)
 
     try:

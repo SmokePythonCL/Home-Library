@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, BookTag, Copy, Ebook, Location, User
+from app.ratelimit import rate_limiter
 from app.schemas import (
     BookAssistRequest,
     BookAssistResponse,
@@ -31,7 +32,6 @@ from app.services.catalog import BookFilters, query_books
 from app.services.ebooks import delete_ebook_file
 from app.services.book_assist import assist_book
 from app.services.gemini import GeminiError, is_gemini_configured
-from app.services.oauth import rate_limiter
 from app.services.tagging import match_existing_tags
 from app.services.vision import extract_book_from_photo
 

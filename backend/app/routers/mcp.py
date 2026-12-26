@@ -10,12 +10,11 @@ from app.config import settings
 from app.database import get_db
 from app.mcp.tools import TOOLS, call_tool
 from app.models import User
+from app.ratelimit import client_network, rate_limiter
 from app.services.oauth import (
     bearer_token,
-    client_ip,
     cors_headers,
     public_origin,
-    rate_limiter,
     user_for_access_token,
 )
 
@@ -116,7 +115,7 @@ async def mcp_post(request: Request, db: AsyncSession = Depends(get_db)) -> Resp
     user = await user_for_access_token(db, token) if token else None
     if user is None:
         return _unauthorized(request)
-    if not rate_limiter.allow(f"mcp:{user.id}:{client_ip(request)}", 120, 60):
+    if not rate_limiter.allow(f"mcp:{user.id}:{client_network(request)}", 120, 60):
         return JSONResponse({"error": "Demasiadas solicitudes"}, status_code=429, headers=MCP_CORS)
 
     try:

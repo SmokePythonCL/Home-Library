@@ -11,6 +11,7 @@ import type {
   GlobalSearchResponse,
   KindleStatus,
   McpConnection,
+  OpdsDevice,
   OAuthRequestInfo,
   IsbnLookupResponse,
   LoanItem,
@@ -20,6 +21,7 @@ import type {
   ReadingLog,
   StatsResponse,
   TagItem,
+  TotpChallenge,
   User,
   VisionStatus,
   AssistField,
@@ -88,11 +90,37 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth
-  setupStatus: () => request<{ needs_setup: boolean }>('/api/auth/setup-status'),
+  setupStatus: () =>
+    request<{ needs_setup: boolean; captcha_site_key: string | null }>('/api/auth/setup-status'),
   setup: (body: { username: string; display_name: string; password: string }) =>
     request<User>('/api/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
-  login: (body: { username: string; password: string }) =>
-    request<User>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body: { username: string; password: string; captcha_token: string | null }) =>
+    request<User | TotpChallenge>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  loginTotp: (body: { challenge: string; code: string }) =>
+    request<User>('/api/auth/login/totp', { method: 'POST', body: JSON.stringify(body) }),
+  logoutAll: () => request<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
+  setupTotp: (password: string) =>
+    request<{ secret: string; uri: string }>('/api/auth/totp/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  enableTotp: (code: string) =>
+    request<{ recovery_codes: string[] }>('/api/auth/totp/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableTotp: (body: { password: string; code: string }) =>
+    request<{ ok: boolean }>('/api/auth/totp/disable', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listOpdsDevices: () => request<OpdsDevice[]>('/api/opds/devices'),
+  createOpdsDevice: (name: string) =>
+    request<OpdsDevice & { password: string }>('/api/opds/devices', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  deleteOpdsDevice: (id: number) => request<void>(`/api/opds/devices/${id}`, { method: 'DELETE' }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   me: () => request<User>('/api/auth/me'),
   updateMe: (body: { kindle_email?: string | null }) =>

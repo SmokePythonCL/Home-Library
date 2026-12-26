@@ -13,17 +13,19 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth import decode_access_token, verify_password
+from app.auth import get_current_user, session_user
 from app.config import settings
 from app.database import get_db
-from app.models import Book, BookTag, Ebook, Tag, User
+from app.models import Book, BookTag, Ebook, OpdsDevice, Tag, User
+from app.ratelimit import ATTEMPT_LIMIT, ATTEMPT_WINDOW, client_network, rate_limiter
+from app.schemas import OpdsDeviceCreate, OpdsDeviceCreated, OpdsDeviceOut
+from app.services import opds_devices
 from app.services.ebooks import (
     SUPPORTED_FORMATS,
     mime_for_format,
     resolve_ebook_path,
     slugify_download_name,
 )
-from app.services.oauth import client_ip, rate_limiter
 from app.services.opds import (
     ACQ_MIME,
     NAV_MIME,
@@ -36,6 +38,7 @@ from app.services.opds import (
 from app.services.search import book_match_clause, contains_all
 
 router = APIRouter(prefix="/opds", tags=["opds"])
+devices_router = APIRouter(prefix="/api/opds/devices", tags=["opds"])
 
 PAGE_SIZE = 50
 _SAFE_COVER_RE = re.compile(r"^/covers/([0-9a-f]{32}\.webp)$")
@@ -55,45 +58,33 @@ async def get_opds_user(
     hl_session: str | None = Cookie(default=None, alias=settings.cookie_name),
 ) -> User:
     # 1. Reuse browser session cookie if present
-    if hl_session:
-        payload = decode_access_token(hl_session)
-        if payload and "sub" in payload:
-            try:
-                uid = int(payload["sub"])
-                user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-                if user is not None:
-                    return user
-            except ValueError:
-                pass
+    user = await session_user(db, hl_session)
+    if user is not None:
+        return user
 
-    # 2. HTTP Basic Auth (standard in KOReader / Moon+ / PocketBook)
+    # 2. HTTP Basic with a device password (KOReader / Moon+ / PocketBook). The account's own
+    # password is refused: it would bypass the captcha and the second factor of the login.
     auth_header = request.headers.get("authorization", "")
     if not auth_header.lower().startswith("basic "):
         raise _unauthorized()
 
-    ip = client_ip(request)
+    key = f"opds:{client_network(request)}"
+    if rate_limiter.blocked(key, ATTEMPT_LIMIT, ATTEMPT_WINDOW):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados intentos fallidos",
+            headers={"Retry-After": str(ATTEMPT_WINDOW)},
+        )
     try:
-        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-        username, password = decoded.split(":", 1)
-    except Exception:
-        if not rate_limiter.allow(f"opds_fail:{ip}", limit=15, window_seconds=300):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos fallidos",
-            )
+        username, password = base64.b64decode(auth_header[6:].strip()).decode("utf-8").split(":", 1)
+    except ValueError:
+        username = password = ""
+    user = await opds_devices.user_for_device(db, username, password)
+    if user is None:
+        # Counted after checking, unlike the login: readers fetch many covers in parallel, and
+        # an 80-bit random password leaves nothing to win by racing the limit.
+        rate_limiter.allow(key, ATTEMPT_LIMIT, ATTEMPT_WINDOW)
         raise _unauthorized()
-
-    user = (
-        await db.execute(select(User).where(User.username == username.strip().lower()))
-    ).scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
-        if not rate_limiter.allow(f"opds_fail:{ip}", limit=15, window_seconds=300):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos fallidos",
-            )
-        raise _unauthorized()
-
     return user
 
 
@@ -392,3 +383,43 @@ async def opds_cover(
         media_type="image/webp",
         headers={"Cache-Control": "private, max-age=86400"},
     )
+
+
+# --- Devices management (Settings page) -----------------------------------
+
+
+@devices_router.get("", response_model=list[OpdsDeviceOut])
+async def list_opds_devices(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[OpdsDevice]:
+    return await opds_devices.list_devices(db, current_user.id)
+
+
+@devices_router.post("", response_model=OpdsDeviceCreated, status_code=status.HTTP_201_CREATED)
+async def create_opds_device(
+    payload: OpdsDeviceCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> OpdsDeviceCreated:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Escribe un nombre para el dispositivo")
+    try:
+        device, password = await opds_devices.create_device(db, current_user.id, name)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    return OpdsDeviceCreated(**OpdsDeviceOut.model_validate(device).model_dump(), password=password)
+
+
+@devices_router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_opds_device(
+    device_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    device = await db.get(OpdsDevice, device_id)
+    if device is None or device.user_id != current_user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Dispositivo no encontrado")
+    await db.delete(device)
+    await db.commit()

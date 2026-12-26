@@ -62,11 +62,11 @@ export function SetupPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Contraseña (mín. 6 caracteres)</label>
+            <label className="block text-xs font-medium mb-1">Contraseña (mín. 10 caracteres)</label>
             <input
               type="password"
               required
-              minLength={6}
+              minLength={10}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] text-sm"

@@ -379,6 +379,8 @@ def test_opds_feeds_basic_auth_and_downloads(client):
     book_id = epub_res.json()["book"]["id"]
     ebook_id = epub_res.json()["ebook"]["id"]
 
+    password = client.post("/api/opds/devices", json={"name": "KOReader"}).json()["password"]
+
     # Logout browser session so we test pure HTTP Basic Auth like KOReader
     client.post("/api/auth/logout")
 
@@ -387,7 +389,7 @@ def test_opds_feeds_basic_auth_and_downloads(client):
     assert "Basic" in unauth.headers.get("www-authenticate", "")
 
     auth_hdr = {
-        "Authorization": "Basic " + base64.b64encode(b"lector:secret-password").decode("ascii")
+        "Authorization": "Basic " + base64.b64encode(f"lector:{password}".encode()).decode("ascii")
     }
 
     root = client.get("/opds", headers=auth_hdr)

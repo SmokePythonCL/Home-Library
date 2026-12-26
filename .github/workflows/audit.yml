@@ -1,0 +1,40 @@
+name: Dependency Audit
+
+# Separate from the deploy on purpose: a new advisory should warn, not block an urgent fix.
+on:
+  pull_request:
+    paths:
+      - 'backend/requirements*'
+      - 'frontend/package*.json'
+      - '.github/workflows/audit.yml'
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # CVE-2026-137940 (no fix yet): needs ImageMath on a TIFF, and the app uses neither.
+      - run: >-
+          pipx run pip-audit -r backend/requirements.lock --require-hashes --disable-pip
+          --ignore-vuln CVE-2026-137940
+
+  node:
+    name: npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev
+        working-directory: frontend

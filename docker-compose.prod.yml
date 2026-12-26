@@ -14,8 +14,17 @@ services:
     command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
     volumes:
       - ./data:/data
-    # Descomenta para limitar RAM en dispositivos como Edge 50 Pro:
-    # mem_limit: 1g
+    # Sin root ni privilegios. El usuario debe ser dueño de ./data; el deploy ajusta los permisos.
+    # No uses un UID desde 10000 en el Edge 50 Pro: Android lo trata como una app instalada y le
+    # niega la red. Su kernel tampoco aplica límites de memoria (mem_limit).
+    user: "5010:5010"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     healthcheck:
       test:
         [

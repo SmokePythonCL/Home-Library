@@ -27,8 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Versiones exactas con hash: reconstruir la imagen nunca trae algo que no se probó.
+COPY backend/requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
 
 # Pre-download RapidOCR ONNX models (~15 MB) so container boots offline-ready
 RUN python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()"

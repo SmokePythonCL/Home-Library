@@ -57,8 +57,17 @@ def test_static_files_and_client_routes_still_work(spa):
     for path in ("/", "/scan", "/books/12", "/index.html"):
         res = client.get(path)
         assert res.text == "<html>spa</html>"
-        assert res.headers["x-frame-options"] == "DENY"
+        assert "no-store" in res.headers["cache-control"]
     assert client.get("/api/nope").status_code == 404
+
+
+def test_security_headers(client):
+    page = client.get("/api/health", headers={"x-forwarded-proto": "https"}).headers
+    assert page["x-frame-options"] == "DENY"
+    assert page["x-content-type-options"] == "nosniff"
+    assert "max-age" in page["strict-transport-security"]
+    assert page["content-security-policy"] == "frame-ancestors 'none'"
+    assert "strict-transport-security" not in client.get("/api/health").headers
 
 
 def test_api_schema_is_not_public():

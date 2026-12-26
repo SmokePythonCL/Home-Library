@@ -1,7 +1,9 @@
+import asyncio
 import base64
 from io import BytesIO
 import json
 import re
+import threading
 from typing import Any
 
 import httpx
@@ -15,11 +17,17 @@ from app.schemas import MetadataCandidate, PhotoExtractResponse
 from app.services.metadata import (
     lookup_isbn_external,
     normalize_isbn,
+    open_image,
     save_cover_bytes,
     search_metadata_by_text,
 )
 
 _ocr_engine: Any = None
+_ocr_lock = threading.Lock()
+
+
+class InvalidImageError(ValueError):
+    """The uploaded photo cannot be read."""
 
 
 def get_ocr_engine() -> Any:
@@ -36,7 +44,7 @@ def is_vlm_configured() -> bool:
 
 
 def _prepare_image(raw_bytes: bytes, max_dim: int = 1600) -> Image.Image:
-    img = Image.open(BytesIO(raw_bytes))
+    img = open_image(raw_bytes)
     img = ImageOps.exif_transpose(img)
     if img.mode != "RGB":
         img = img.convert("RGB")
@@ -147,22 +155,24 @@ def _heuristic_from_ocr_blocks(blocks: list[tuple[list[list[float]], str, float]
 
 
 def run_rapidocr(raw_bytes: bytes) -> tuple[MetadataCandidate, str]:
-    img = _prepare_image(raw_bytes)
-    np_img = np.array(img)
-    engine = get_ocr_engine()
-    result, _ = engine(np_img)
+    np_img = np.array(_prepare_image(raw_bytes))
+    with _ocr_lock:  # one at a time: it loads the models once and uses every core
+        result, _ = get_ocr_engine()(np_img)
     blocks = result or []
     return _heuristic_from_ocr_blocks(blocks)
+
+
+def _jpeg_base64(raw_bytes: bytes) -> str:
+    buf = BytesIO()
+    _prepare_image(raw_bytes, max_dim=1280).save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 async def run_vlm(raw_bytes: bytes) -> tuple[MetadataCandidate, str] | None:
     if not is_vlm_configured():
         return None
 
-    img = _prepare_image(raw_bytes, max_dim=1280)
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=85)
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    b64 = await asyncio.to_thread(_jpeg_base64, raw_bytes)
 
     base_url = settings.local_vlm_base_url.rstrip("/")
     endpoint = f"{base_url}/v1/chat/completions"
@@ -230,10 +240,10 @@ async def run_vlm(raw_bytes: bytes) -> tuple[MetadataCandidate, str] | None:
 async def _run_gemini_engine(
     raw_bytes: bytes, back_bytes: bytes | None, isbn_hint: str | None
 ) -> tuple[MetadataCandidate, str] | None:
-    images = [_prepare_image(raw_bytes, max_dim=1280)]
+    images = [await asyncio.to_thread(_prepare_image, raw_bytes, 1280)]
     if back_bytes:
         try:
-            images.append(_prepare_image(back_bytes, max_dim=1280))
+            images.append(await asyncio.to_thread(_prepare_image, back_bytes, 1280))
         except (OSError, ValueError):
             pass  # an unreadable back cover should not cost the front cover reading
     return await run_gemini(images, isbn_hint)
@@ -244,7 +254,7 @@ async def _run_vlm_engine(raw_bytes: bytes, _back: bytes | None, _hint: str | No
 
 
 async def _run_rapidocr_engine(raw_bytes: bytes, _back: bytes | None, _hint: str | None):
-    return run_rapidocr(raw_bytes)
+    return await asyncio.to_thread(run_rapidocr, raw_bytes)
 
 
 # Tried in order; the first configured engine that returns a result wins. RapidOCR always works offline.
@@ -265,7 +275,9 @@ async def extract_book_from_photo(
     isbn_hint: str | None = None,
 ) -> PhotoExtractResponse:
     """Extract metadata from a cover photo: Gemini -> local VLM -> RapidOCR (offline)."""
-    uploaded_cover_path = save_cover_bytes(raw_bytes)
+    uploaded_cover_path = await save_cover_bytes(raw_bytes)
+    if uploaded_cover_path is None:
+        raise InvalidImageError("No se pudo leer la imagen; prueba con otra foto")
 
     result: tuple[MetadataCandidate, str] | None = None
     warning: str | None = None

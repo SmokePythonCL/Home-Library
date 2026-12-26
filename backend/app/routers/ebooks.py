@@ -46,32 +46,9 @@ from app.services.kindle import (
     send_ebook_to_kindle,
 )
 from app.services.tagging import match_existing_tags
+from app.uploads import read_upload
 
 router = APIRouter(prefix="/api", tags=["ebooks"])
-
-_READ_CHUNK = 1024 * 1024  # 1 MB
-
-
-async def _read_upload_bounded(file: UploadFile) -> bytes:
-    max_bytes = settings.max_ebook_mb * 1024 * 1024
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(_READ_CHUNK)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"El archivo supera el límite de {settings.max_ebook_mb} MB",
-            )
-        chunks.append(chunk)
-    raw = b"".join(chunks)
-    if not raw:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo vacío")
-    return raw
-
 
 @router.post("/ebooks/import", response_model=EbookImportResponse, status_code=status.HTTP_201_CREATED)
 async def import_ebook(
@@ -80,7 +57,7 @@ async def import_ebook(
     db: AsyncSession = Depends(get_db),
 ) -> EbookImportResponse:
     """Upload a digital book: creates a digital-only Book or attaches to an existing Book by ISBN."""
-    raw = await _read_upload_bounded(file)
+    raw = await read_upload(file, settings.max_ebook_mb)
     filename = (file.filename or "libro.epub").strip()
 
     sha256 = compute_sha256(raw)
@@ -117,7 +94,7 @@ async def import_ebook(
             await db.execute(select(Book).where(Book.isbn10 == parsed.isbn10).limit(1))
         ).scalar_one_or_none()
 
-    cover_path = await asyncio.to_thread(save_parsed_cover, parsed)
+    cover_path = await save_parsed_cover(parsed)
     storage_filename, _ = await asyncio.to_thread(save_ebook_bytes, raw, parsed.format)
 
     try:
@@ -195,7 +172,7 @@ async def attach_ebook_to_book(
     if book is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Libro no encontrado")
 
-    raw = await _read_upload_bounded(file)
+    raw = await read_upload(file, settings.max_ebook_mb)
     filename = (file.filename or "libro.epub").strip()
     sha256 = compute_sha256(raw)
 
@@ -218,7 +195,7 @@ async def attach_ebook_to_book(
     storage_filename, _ = await asyncio.to_thread(save_ebook_bytes, raw, parsed.format)
     try:
         if not book.cover_path:
-            cover_path = await asyncio.to_thread(save_parsed_cover, parsed)
+            cover_path = await save_parsed_cover(parsed)
             if cover_path:
                 book.cover_path = cover_path
 

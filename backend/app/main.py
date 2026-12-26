@@ -25,6 +25,7 @@ from app.routers import (
     stats,
     tags,
 )
+from app.security_headers import SecurityHeadersMiddleware
 from app.services.backup import weekly_backup_loop
 
 
@@ -58,6 +59,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 # API Routers
 app.include_router(auth.router)
@@ -109,23 +112,12 @@ def mount_spa(app: FastAPI, static_root: Path) -> None:
         if full_path == "opds" or full_path.startswith(("api/", "covers/", ".well-known/", "opds/")):
             raise HTTPException(status_code=404, detail="Not found")
         no_cache_names = {"sw.js", "registerSW.js", "manifest.webmanifest", "index.html"}
-        # The SPA hosts the OAuth consent page: never let other sites frame it (clickjacking).
-        spa_headers = {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Content-Security-Policy": "frame-ancestors 'none'",
-            "X-Frame-Options": "DENY",
-        }
+        no_cache = {"Cache-Control": "no-cache, no-store, must-revalidate"}
         static_file = resolve_static_file(static_root, full_path)
         if static_file is not None:
-            if static_file.suffix == ".html":
-                # Also when the service worker precaches /index.html directly.
-                headers = spa_headers
-            elif static_file.name in no_cache_names or static_file.name.startswith("workbox-"):
-                headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
-            else:
-                headers = {}
-            return FileResponse(static_file, headers=headers)
-        return FileResponse(static_root / "index.html", headers=spa_headers)
+            volatile = static_file.name in no_cache_names or static_file.name.startswith("workbox-")
+            return FileResponse(static_file, headers=no_cache if volatile else None)
+        return FileResponse(static_root / "index.html", headers=no_cache)
 
 
 # Serve built PWA static assets if present

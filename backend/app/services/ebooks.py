@@ -37,6 +37,7 @@ SUPPORTED_FORMATS: dict[str, dict[str, object]] = {
 KINDLE_FORMATS = {fmt for fmt, meta in SUPPORTED_FORMATS.items() if meta["kindle"]}
 
 MAX_ZIP_ENTRIES = 5000
+MAX_COVER_SIDE = 2000  # pixels, when rendering the first page of a PDF
 MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024  # 500 MB zip-bomb guard
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
@@ -374,7 +375,9 @@ def _parse_pdf(raw: bytes, filename: str) -> ParsedEbook:
         pdf_doc = pdfium.PdfDocument(raw)
         if len(pdf_doc) > 0:
             page = pdf_doc[0]
-            bitmap = page.render(scale=1.5)
+            # A tiny PDF can declare a page of any size: bound the bitmap, not the scale.
+            longest = max(page.get_size())
+            bitmap = page.render(scale=min(1.5, MAX_COVER_SIDE / longest))
             pil_img = bitmap.to_pil()
             buf = BytesIO()
             pil_img.convert("RGB").save(buf, format="JPEG", quality=85)
@@ -648,10 +651,10 @@ def delete_ebook_file(storage_filename: str) -> None:
             pass
 
 
-def save_parsed_cover(parsed: ParsedEbook) -> str | None:
+async def save_parsed_cover(parsed: ParsedEbook) -> str | None:
     if not parsed.cover_bytes:
         return None
-    return save_cover_bytes(parsed.cover_bytes)
+    return await save_cover_bytes(parsed.cover_bytes)
 
 
 def prepare_epub_for_kindle(path: Path, fallback_language: str | None = None) -> bytes:

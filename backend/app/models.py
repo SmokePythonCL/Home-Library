@@ -220,6 +220,11 @@ class Loan(Base):
     copy_id: Mapped[int] = mapped_column(
         ForeignKey("copies.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # Set when a user of the app took the book; empty when it was lent to someone else.
+    borrower_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Kept for users too, so the history survives a deleted account.
     borrower_name: Mapped[str] = mapped_column(String(150), nullable=False)
     borrower_contact: Mapped[str | None] = mapped_column(String(150), nullable=True)
     loaned_by: Mapped[int | None] = mapped_column(

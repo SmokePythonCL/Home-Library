@@ -68,13 +68,15 @@ async def categorize(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Configura GEMINI_API_KEY para categorizar con IA",
         )
-    if not rate_limiter.allow(f"categorize:{current_user.id}", limit=5, window_seconds=60):
+    if not rate_limiter.allow(f"categorize:{current_user.id}", limit=15, window_seconds=60):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Demasiados intentos; espera un minuto",
         )
     try:
-        return await preview_categorization(db, payload.include_tagged)
+        return await preview_categorization(
+            db, payload.reorganize, payload.skip, payload.merges
+        )
     except GeminiError as exc:
         # 503, not 502: Cloudflare may replace the body of a 502 with its own error page.
         raise HTTPException(
@@ -88,7 +90,10 @@ async def categorize_apply(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CategorizeApplied:
-    return await apply_categorization(db, payload)
+    try:
+        return await apply_categorization(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)

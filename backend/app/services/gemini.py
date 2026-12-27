@@ -24,6 +24,8 @@ RETRY_DELAYS = (1.2, 2.5)
 
 # Cloudflare drops requests after 100 s; leave room for the rest of the handler.
 TOTAL_BUDGET_SECONDS = 85.0
+# Kept for the fallback model: a saturated primary must not use up the whole budget.
+FALLBACK_RESERVE_SECONDS = 30.0
 DEFAULT_MODEL = "gemini-helium"
 
 
@@ -230,10 +232,13 @@ async def interact(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + TOTAL_BUDGET_SECONDS
 
+    has_fallback = bool(fallback) and fallback != primary
+    reserve = FALLBACK_RESERVE_SECONDS if has_fallback else 0.0
+
     async with httpx.AsyncClient(timeout=per_call) as client:
 
-        async def call(model: str) -> str:
-            remaining = max(deadline - loop.time(), 1.0)
+        async def call(model: str, reserve: float = 0.0) -> str:
+            remaining = max(deadline - reserve - loop.time(), 1.0)
             try:
                 return await _post_interaction(
                     client, model, content, schema, headers, min(per_call, remaining)
@@ -244,14 +249,17 @@ async def interact(
 
         for delay in (*RETRY_DELAYS, None):
             try:
-                return await call(primary)
+                return await call(primary, reserve)
             except GeminiError as exc:
                 error = exc
             if delay is None or not error.retryable:
                 break
+            # Another try with no time left would only eat into the fallback's reserve.
+            if loop.time() + delay >= deadline - reserve:
+                break
             await asyncio.sleep(delay)
 
-        if not error.use_fallback or not fallback or fallback == primary:
+        if not error.use_fallback or not has_fallback:
             raise error
         try:
             return await call(fallback)

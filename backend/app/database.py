@@ -155,13 +155,18 @@ FTS_SETUP_STATEMENTS = [
 ]
 
 
-# There are no migrations: columns added to `users` after its first release.
-ADDED_USER_COLUMNS = {
-    "kindle_email": "VARCHAR(255)",
-    "session_key": "VARCHAR(32) NOT NULL DEFAULT ''",
-    "totp_secret": "VARCHAR(64)",
-    "totp_enabled": "BOOLEAN NOT NULL DEFAULT 0",
-    "totp_last_step": "INTEGER NOT NULL DEFAULT 0",
+# There are no migrations: columns added to each table after its first release.
+ADDED_COLUMNS = {
+    "users": {
+        "kindle_email": "VARCHAR(255)",
+        "session_key": "VARCHAR(32) NOT NULL DEFAULT ''",
+        "totp_secret": "VARCHAR(64)",
+        "totp_enabled": "BOOLEAN NOT NULL DEFAULT 0",
+        "totp_last_step": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "loans": {
+        "borrower_user_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+    },
 }
 
 
@@ -173,12 +178,19 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        user_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()}
         # Column by column: SQLite commits each ALTER on its own, so a start that was cut
         # short must be able to pick up where it left off.
-        for name, ddl in ADDED_USER_COLUMNS.items():
-            if name not in user_cols:
-                await conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
+        for table, columns in ADDED_COLUMNS.items():
+            info = (await conn.execute(text(f"PRAGMA table_info({table})"))).all()
+            existing = {row[1] for row in info}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_loans_borrower_user_id ON loans (borrower_user_id)"
+            )
+        )
         await conn.execute(
             text("UPDATE users SET session_key = lower(hex(randomblob(16))) WHERE session_key = ''")
         )

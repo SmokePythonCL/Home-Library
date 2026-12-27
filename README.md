@@ -39,9 +39,10 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
   - Búsqueda parcial sin tildes (fragmentos dentro de palabras: «critura» encuentra «Escritura») por título, autor, editorial, ISBN (con o sin guiones) y etiquetas; la sinopsis se sigue buscando con **FTS5**.
   - **Búsqueda global** (`Ctrl/Cmd+K`, `/` o la lupa del header) con resultados agrupados: libros, autores, estanterías, etiquetas y préstamos activos.
   - **Estanterías** en árbol habitación → estante, con una página por estante (libros, inventario imprimible y "Agregar libro aquí").
-  - **Etiquetas curadas**: un set común en español más las que crees a mano. **Categorizar con IA** envía la biblioteca a Gemini en JSON (título, autores, año, temas y sinopsis) y propone etiquetas de esa lista; revisas la propuesta antes de guardar. Los temas de los catálogos externos ya no crean etiquetas.
+  - **Etiquetas curadas**: un set común en español más las que crees a mano. **Ordenar categorías con IA** (Estanterías → Etiquetas) envía la biblioteca a Gemini (título, autores, año, temas y sinopsis) y propone cambios que revisas antes de guardar: *Reorganizar todo* corrige las etiquetas que no calzan y une las repetidas, sin tocar tus etiquetas propias; *Solo libros sin etiquetas* completa lo que falta. Los temas de los catálogos externos ya no crean etiquetas.
   - Múltiples ejemplares por libro con ubicación física, estado físico y propietario.
   - Registro personal de lectura por usuario (estado, calificación 1–5 estrellas, notas).
+  - **Retirar** un libro a nombre de tu cuenta y devolverlo, o prestarlo a alguien sin cuenta.
   - Control de préstamos activos, alertas de vencimiento e historial de devoluciones.
 - **Servidor MCP con OAuth 2.1** (`/api/mcp`):
   - Conecta Claude, Gemini o Antigravity a la biblioteca para buscar, agregar y editar libros, préstamos y lectura (sin borrados). Registro dinámico de clientes, PKCE S256 y revocación desde Ajustes. Ver [docs/MCP_SETUP.md](docs/MCP_SETUP.md).

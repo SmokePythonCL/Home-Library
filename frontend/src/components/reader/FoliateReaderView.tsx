@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
+import '../../polyfills';
 import 'foliate-js/view.js';
 import type {
   FoliateRelocateDetail,

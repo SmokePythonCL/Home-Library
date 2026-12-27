@@ -23,7 +23,7 @@ Aplicación web progresiva (**PWA móvil-first**) autoalojada en un único conte
 ## Características principales
 
 - **Escaneo de ISBN individual y en Modo Ráfaga (Lote)**:
-  - Cámara trasera en vivo con detección dual: **`BarcodeDetector`** nativo (Chrome Android) y fallback automático con **`html5-qrcode`** (iOS Safari / Firefox).
+  - Cámara trasera en vivo con detección dual: **`BarcodeDetector`** nativo (Chrome Android) y lector propio a resolución completa con **`@zxing/library`** donde no existe (Safari en iPhone y iPad, Firefox).
   - Validación estricta de códigos `EAN-13` de libros (`978` / `979`) con dígito verificador, vibración, pitido y bloqueo anti-rebote de 2 segundos.
   - Detección de duplicados locales (suma **+1 ejemplar** en un toque sin duplicar la ficha).
   - Consulta concurrente a **Google Books API** y **Open Library API** con fusión inteligente y descarga/caché local de portadas en `.webp` (máx. 800 px de alto).

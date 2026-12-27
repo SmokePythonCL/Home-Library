@@ -15,6 +15,9 @@ interface BookCardProps {
   ) => void;
 }
 
+/** Cloth-binding colors for books without a cover, so a shelf of them can be told apart. */
+const COVER_TINTS = ['bg-[#7A3B2C]', 'bg-[#33564A]', 'bg-[#4A4038]', 'bg-[#34465A]', 'bg-[#6B5328]'];
+
 export function BookCard({
   book,
   viewMode,
@@ -29,6 +32,14 @@ export function BookCard({
     0
   );
   const progressPct = Math.round(maxProgress * 100);
+
+  const authors = book.authors.length ? book.authors.join(', ') : 'Autor desconocido';
+  const whereabouts =
+    book.copy_count > 0
+      ? book.copies[0]?.location_name || 'Sin estantería'
+      : progressPct > 0
+        ? `${progressPct}% leído`
+        : 'Digital';
 
   const handleCardClick = (e: React.MouseEvent) => {
     if (selectionMode && onToggleSelect) {
@@ -74,7 +85,7 @@ export function BookCard({
         <div className="flex-1 min-w-0">
           <h3 className="font-serif-editorial font-semibold text-base truncate">{book.title}</h3>
           <p className="text-xs text-[var(--ink-muted)] truncate">
-            {book.authors.length ? book.authors.join(', ') : 'Autor desconocido'}
+            {authors}
           </p>
           <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
             {book.copy_count > 0 && (
@@ -157,7 +168,12 @@ export function BookCard({
           : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]/60'
       }`}
     >
-      <div className="relative aspect-[2/3] w-full bg-[var(--surface-elevated)] overflow-hidden">
+      <div
+        className={`relative w-full aspect-[2/3] bg-[var(--surface-elevated)] overflow-hidden ${
+          // Without a cover the title goes on it, not repeated below, and it takes that space.
+          book.cover_path ? '' : 'grow'
+        }`}
+      >
         {book.cover_path ? (
           <img
             src={book.cover_path}
@@ -166,18 +182,15 @@ export function BookCard({
             className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
           />
         ) : (
-          <div className="w-full h-full p-4 flex flex-col justify-between bg-gradient-to-br from-[var(--surface)] to-[var(--border)]/60">
-            <BookOpen className="w-6 h-6 text-[var(--accent)] opacity-70" />
-            <div>
-              <div className="font-serif-editorial font-semibold text-sm line-clamp-3 leading-snug">
-                {book.title}
-              </div>
-              {book.authors[0] && (
-                <div className="text-[11px] text-[var(--ink-muted)] mt-1 truncate">
-                  {book.authors[0]}
-                </div>
-              )}
-            </div>
+          <div
+            className={`absolute inset-0 px-3.5 pt-11 pb-10 flex flex-col text-[#F2ECE1] ${
+              COVER_TINTS[book.id % COVER_TINTS.length]
+            }`}
+          >
+            <h3 className="font-serif-editorial font-semibold text-base leading-tight line-clamp-5 break-words hyphens-auto">
+              {book.title}
+            </h3>
+            <p className="text-xs text-[#F2ECE1]/80 mt-2 line-clamp-2">{authors}</p>
           </div>
         )}
 
@@ -222,32 +235,27 @@ export function BookCard({
         )}
       </div>
 
-      <div className="p-3 flex-1 flex flex-col justify-between">
-        <div>
-          <h3 className="font-serif-editorial font-semibold text-sm leading-snug line-clamp-2">
-            {book.title}
-          </h3>
-          <p className="text-xs text-[var(--ink-muted)] truncate mt-0.5">
-            {book.authors.length ? book.authors.join(', ') : 'Autor desconocido'}
-          </p>
-        </div>
-
-        <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--border)]/60 text-[11px] text-[var(--ink-muted)]">
-          <span>
-            {book.copy_count > 0
-              ? `${book.copy_count} ${book.copy_count === 1 ? 'ejemplar' : 'ej.'}`
-              : progressPct > 0
-                ? `${progressPct}% leído`
-                : 'Digital'}
-          </span>
+      <div className={`p-3 flex flex-col justify-between gap-2 ${book.cover_path ? 'grow' : ''}`}>
+        {book.cover_path && (
+          <div>
+            <h3 className="font-serif-editorial font-semibold text-sm leading-snug line-clamp-2">
+              {book.title}
+            </h3>
+            <p className="text-xs text-[var(--ink-muted)] truncate mt-0.5">{authors}</p>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
+          <span className="truncate">{whereabouts}</span>
           {book.reading?.rating ? (
-            <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-medium">
+            <span className="shrink-0 flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-medium">
               <Star className="w-3 h-3 fill-current" />
               {book.reading.rating}
             </span>
           ) : (
-            book.copies[0]?.location_name && (
-              <span className="truncate max-w-[90px]">{book.copies[0].location_name}</span>
+            book.copy_count > 1 && (
+              <span className="shrink-0" title={`${book.copy_count} ejemplares`}>
+                ×{book.copy_count}
+              </span>
             )
           )}
         </div>

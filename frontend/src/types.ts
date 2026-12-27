@@ -40,6 +40,7 @@ export interface TagItem {
 export interface LoanSummary {
   id: number;
   copy_id: number;
+  borrower_user_id?: number | null;
   borrower_name: string;
   borrower_contact?: string | null;
   loaned_at: string;
@@ -169,6 +170,7 @@ export interface LoanItem {
   book_title: string;
   book_cover_path?: string | null;
   copy_number: number;
+  borrower_user_id?: number | null;
   borrower_name: string;
   borrower_contact?: string | null;
   loaned_at: string;
@@ -335,10 +337,18 @@ export interface TagSuggestion {
   title: string;
   authors: string[];
   tag_ids: number[];
+  remove_tag_ids: number[];
+}
+
+export interface TagMerge {
+  tag_id: number;
+  into_tag_id: number;
 }
 
 export interface CategorizePreview {
   suggestions: TagSuggestion[];
+  merges: TagMerge[];
+  merges_failed: boolean;
   obsolete_tags: TagItem[];
   reviewed: number;
   failed: number;

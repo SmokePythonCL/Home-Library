@@ -130,18 +130,30 @@ class TagOut(BaseModel):
 
 
 class CategorizeRequest(BaseModel):
-    include_tagged: bool = False
+    # False: only books without tags, and only adds. True: every book, replacing its common tags.
+    reorganize: bool = False
+    skip: int = Field(default=0, ge=0)
+    # Merges proposed by the first run; None asks Gemini for them.
+    merges: list["TagMerge"] | None = Field(default=None, max_length=500)
 
 
 class TagSuggestion(BaseModel):
     book_id: int
     title: str
     authors: list[str]
-    tag_ids: list[int]
+    tag_ids: list[int]  # to add
+    remove_tag_ids: list[int] = Field(default_factory=list)
+
+
+class TagMerge(BaseModel):
+    tag_id: int
+    into_tag_id: int
 
 
 class CategorizePreview(BaseModel):
     suggestions: list[TagSuggestion]
+    merges: list[TagMerge] = Field(default_factory=list)
+    merges_failed: bool = False
     # Tags auto-created from external catalog subjects; the user picks which ones to delete.
     obsolete_tags: list[TagOut]
     reviewed: int
@@ -152,10 +164,12 @@ class CategorizePreview(BaseModel):
 class TagAssignment(BaseModel):
     book_id: int
     tag_ids: list[int] = Field(max_length=20)
+    remove_tag_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
 class CategorizeApply(BaseModel):
     assignments: list[TagAssignment] = Field(default_factory=list, max_length=500)
+    merges: list[TagMerge] = Field(default_factory=list, max_length=500)
     delete_tag_ids: list[int] = Field(default_factory=list, max_length=500)
 
 
@@ -182,6 +196,7 @@ class CopyUpdate(BaseModel):
 class LoanSummary(BaseModel):
     id: int
     copy_id: int
+    borrower_user_id: int | None = None
     borrower_name: str
     borrower_contact: str | None = None
     loaned_at: date
@@ -213,6 +228,11 @@ class LoanCreate(BaseModel):
     notes: str | None = None
 
 
+class CheckoutCreate(BaseModel):
+    copy_id: int
+    due_date: date | None = None
+
+
 class LoanOut(BaseModel):
     id: int
     copy_id: int
@@ -220,6 +240,7 @@ class LoanOut(BaseModel):
     book_title: str
     book_cover_path: str | None = None
     copy_number: int
+    borrower_user_id: int | None = None
     borrower_name: str
     borrower_contact: str | None = None
     loaned_at: date

@@ -146,7 +146,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-22 lg:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">
+      <main className="flex-1 min-w-0 md:pl-22 lg:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">{children}</div>
       </main>
 

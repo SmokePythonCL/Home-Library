@@ -29,6 +29,7 @@ import type {
   BookAssistResponse,
   BookDraft,
   CategorizePreview,
+  TagMerge,
   TagSuggestion,
 } from './types';
 import { timeoutSignal } from './utils/timeout';
@@ -97,7 +98,10 @@ export const api = {
   setup: (body: { username: string; display_name: string; password: string }) =>
     request<User>('/api/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { username: string; password: string; captcha_token: string | null }) =>
-    request<User | TotpChallenge>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+    request<User | TotpChallenge>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   loginTotp: (body: { challenge: string; code: string }) =>
     request<User>('/api/auth/login/totp', { method: 'POST', body: JSON.stringify(body) }),
   logoutAll: () => request<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
@@ -216,7 +220,10 @@ export const api = {
 
   // Copies
   addCopy: (bookId: number, body: Record<string, unknown>) =>
-    request<CopyItem>(`/api/books/${bookId}/copies`, { method: 'POST', body: JSON.stringify(body) }),
+    request<CopyItem>(`/api/books/${bookId}/copies`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   updateCopy: (bookId: number, copyId: number, body: Record<string, unknown>) =>
     request<CopyItem>(`/api/books/${bookId}/copies/${copyId}`, {
       method: 'PATCH',
@@ -249,10 +256,7 @@ export const api = {
     }),
   continueReading: () => request<ContinueReadingItem[]>('/api/ebooks/continue-reading'),
   listBookmarks: (ebookId: number) => request<EbookBookmark[]>(`/api/ebooks/${ebookId}/bookmarks`),
-  createBookmark: (
-    ebookId: number,
-    body: { cfi: string; label: string; progress: number }
-  ) =>
+  createBookmark: (ebookId: number, body: { cfi: string; label: string; progress: number }) =>
     request<EbookBookmark>(`/api/ebooks/${ebookId}/bookmarks`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -290,14 +294,15 @@ export const api = {
   listTags: () => request<TagItem[]>('/api/tags'),
   createTag: (body: { name: string; color: string }) =>
     request<TagItem>('/api/tags', { method: 'POST', body: JSON.stringify(body) }),
-  categorizeTags: (includeTagged: boolean) =>
+  categorizeTags: (body: { reorganize: boolean; skip: number; merges: TagMerge[] | null }) =>
     request<CategorizePreview>('/api/tags/categorize', {
       method: 'POST',
-      body: JSON.stringify({ include_tagged: includeTagged }),
+      body: JSON.stringify(body),
       signal: timeoutSignal(AI_TIMEOUT_MS),
     }),
   applyCategorization: (body: {
-    assignments: Pick<TagSuggestion, 'book_id' | 'tag_ids'>[];
+    assignments: Pick<TagSuggestion, 'book_id' | 'tag_ids' | 'remove_tag_ids'>[];
+    merges: TagMerge[];
     delete_tag_ids: number[];
   }) =>
     request<{ books_updated: number; tags_deleted: number }>('/api/tags/categorize/apply', {
@@ -307,8 +312,15 @@ export const api = {
   deleteTag: (id: number) => request<void>(`/api/tags/${id}`, { method: 'DELETE' }),
 
   // Loans
-  listLoans: (activeOnly = false) =>
-    request<LoanItem[]>(`/api/loans${activeOnly ? '?active_only=true' : ''}`),
+  listLoans: (params: { active_only?: boolean; mine?: boolean } = {}) =>
+    request<LoanItem[]>(
+      `/api/loans?active_only=${params.active_only ?? false}&mine=${params.mine ?? false}`
+    ),
+  checkoutCopy: (copyId: number) =>
+    request<LoanItem>('/api/loans/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ copy_id: copyId }),
+    }),
   createLoan: (body: Record<string, unknown>) =>
     request<LoanItem>('/api/loans', { method: 'POST', body: JSON.stringify(body) }),
   returnLoan: (loanId: number) =>

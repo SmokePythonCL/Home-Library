@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   BookOpen,
+  BookUp,
   Camera,
   Download,
   Edit3,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { useErrorDialog } from '../context/ErrorDialogContext';
 import { foldText, formatLocationLabel, splitAuthors } from '../utils/format';
 import BookAssistant from '../components/BookAssistant';
 import type {
@@ -29,6 +31,7 @@ import type {
   BookDraft,
   CopyItem,
   KindleStatus,
+  LoanSummary,
   LocationItem,
   TagItem,
 } from '../types';
@@ -45,7 +48,6 @@ const DETAIL_ASSIST_FIELDS: AssistField[] = [
   'description',
   'isbn13',
 ];
-
 
 export function BookDetailPage() {
   const { id } = useParams();
@@ -87,7 +89,9 @@ export function BookDetailPage() {
 
   // Copy edit state
   const [editingCopyId, setEditingCopyId] = useState<number | null>(null);
-  const [copyCondition, setCopyCondition] = useState<'nuevo' | 'bueno' | 'usado' | 'danado'>('bueno');
+  const [copyCondition, setCopyCondition] = useState<'nuevo' | 'bueno' | 'usado' | 'danado'>(
+    'bueno'
+  );
   const [copyOwner, setCopyOwner] = useState('');
   const [copyNotes, setCopyNotes] = useState('');
   const [coverUrlOpen, setCoverUrlOpen] = useState(false);
@@ -98,11 +102,15 @@ export function BookDetailPage() {
     { title?: string; authors: string[]; cover_url: string }[]
   >([]);
 
+  const showError = useErrorDialog();
+  const [checkingOut, setCheckingOut] = useState(false);
+
   // Loan modal
   const [loanCopy, setLoanCopy] = useState<CopyItem | null>(null);
   const [borrowerName, setBorrowerName] = useState('');
   const [borrowerContact, setBorrowerContact] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [lending, setLending] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -237,13 +245,21 @@ export function BookDetailPage() {
 
   const handleCreateLoan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loanCopy) return;
-    await api.createLoan({
-      copy_id: loanCopy.id,
-      borrower_name: borrowerName.trim(),
-      borrower_contact: borrowerContact.trim() || null,
-      due_date: dueDate || null,
-    });
+    if (!loanCopy || lending) return;
+    setLending(true);
+    try {
+      await api.createLoan({
+        copy_id: loanCopy.id,
+        borrower_name: borrowerName.trim(),
+        borrower_contact: borrowerContact.trim() || null,
+        due_date: dueDate || null,
+      });
+    } catch (err) {
+      showError('No se pudo registrar el préstamo', err);
+      return;
+    } finally {
+      setLending(false);
+    }
     setLoanCopy(null);
     setBorrowerName('');
     setBorrowerContact('');
@@ -252,8 +268,25 @@ export function BookDetailPage() {
   };
 
   const handleReturnLoan = async (loanId: number) => {
-    await api.returnLoan(loanId);
+    try {
+      await api.returnLoan(loanId);
+    } catch (err) {
+      showError('No se pudo registrar la devolución', err);
+    }
     await load();
+  };
+
+  const handleCheckout = async (copyId: number) => {
+    setCheckingOut(true);
+    try {
+      await api.checkoutCopy(copyId);
+    } catch (err) {
+      showError('No se pudo retirar el libro', err);
+    } finally {
+      // Also after an error: someone else may have just taken it.
+      await load();
+      setCheckingOut(false);
+    }
   };
 
   const handleDeleteBook = async () => {
@@ -300,8 +333,12 @@ export function BookDetailPage() {
     }
   };
 
+  const isMine = (loan?: LoanSummary | null) => !!user && loan?.borrower_user_id === user.id;
+
   if (loading) {
-    return <div className="py-16 text-center text-sm text-[var(--ink-muted)]">Cargando ficha...</div>;
+    return (
+      <div className="py-16 text-center text-sm text-[var(--ink-muted)]">Cargando ficha...</div>
+    );
   }
 
   if (!book) {
@@ -322,6 +359,8 @@ export function BookDetailPage() {
       book.ebooks[0]
     );
   })();
+  const myLoan = book.copies.find((c) => isMine(c.active_loan))?.active_loan;
+  const freeCopy = book.copies.find((c) => !c.active_loan);
   const primaryPct = Math.round((primaryEbook?.progress?.progress ?? 0) * 100);
 
   return (
@@ -336,28 +375,48 @@ export function BookDetailPage() {
           <ArrowLeft className="w-4 h-4" /> Volver
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {primaryEbook && (
             <button
               type="button"
               onClick={() => navigate(`/read/${primaryEbook.id}`)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-11 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-xs transition-colors"
             >
               <BookOpen className="w-3.5 h-3.5" />
               {primaryPct > 0 && primaryPct < 100 ? `Continuar (${primaryPct}%)` : 'Leer'}
             </button>
           )}
+          {myLoan ? (
+            <button
+              type="button"
+              onClick={() => handleReturnLoan(myLoan.id)}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-11 rounded-xl bg-[var(--sage)] text-white text-xs font-semibold"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Devolver
+            </button>
+          ) : (
+            freeCopy && (
+              <button
+                type="button"
+                disabled={checkingOut}
+                onClick={() => handleCheckout(freeCopy.id)}
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-11 rounded-xl bg-[var(--sage)] text-white text-xs font-semibold disabled:opacity-60"
+              >
+                <BookUp className="w-3.5 h-3.5" /> Retirar
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={() => setEditing(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-3 min-h-11 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-medium"
           >
             <Edit3 className="w-3.5 h-3.5" /> Editar
           </button>
           <button
             type="button"
             onClick={handleDeleteBook}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-3 min-h-11 rounded-xl border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-medium"
           >
             <Trash2 className="w-3.5 h-3.5" /> Eliminar
           </button>
@@ -605,7 +664,8 @@ export function BookDetailPage() {
                             />
                           </div>
                           <span className="text-[11px] text-[var(--ink-muted)] shrink-0">
-                            {pct}%{eb.progress?.chapter_title ? ` · ${eb.progress.chapter_title}` : ''}
+                            {pct}%
+                            {eb.progress?.chapter_title ? ` · ${eb.progress.chapter_title}` : ''}
                           </span>
                         </div>
                       )}
@@ -703,7 +763,9 @@ export function BookDetailPage() {
                     )}
                     {copy.active_loan ? (
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)] font-medium">
-                        Prestado a {copy.active_loan.borrower_name}
+                        {isMine(copy.active_loan)
+                          ? 'Lo tienes tú'
+                          : `${copy.active_loan.borrower_user_id ? 'Lo tiene' : 'Prestado a'} ${copy.active_loan.borrower_name}`}
                       </span>
                     ) : (
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] font-medium">
@@ -711,9 +773,7 @@ export function BookDetailPage() {
                       </span>
                     )}
                   </div>
-                  {copy.notes && (
-                    <p className="text-xs text-[var(--ink-muted)]">{copy.notes}</p>
-                  )}
+                  {copy.notes && <p className="text-xs text-[var(--ink-muted)]">{copy.notes}</p>}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -754,18 +814,32 @@ export function BookDetailPage() {
                     <button
                       type="button"
                       onClick={() => handleReturnLoan(copy.active_loan!.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--sage)] text-white text-xs font-medium"
+                      className="inline-flex items-center gap-1 px-3 min-h-11 rounded-xl bg-[var(--sage)] text-white text-xs font-medium"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" /> Marcar devuelto
+                      <RotateCcw className="w-3.5 h-3.5" />{' '}
+                      {isMine(copy.active_loan) ? 'Devolver' : 'Marcar devuelto'}
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLoanCopy(copy)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-medium"
-                    >
-                      <HandHeart className="w-3.5 h-3.5" /> Prestar
-                    </button>
+                    <>
+                      {/* With a single copy, the button at the top already does this. */}
+                      {book.copies.length > 1 && (
+                        <button
+                          type="button"
+                          disabled={checkingOut}
+                          onClick={() => handleCheckout(copy.id)}
+                          className="inline-flex items-center gap-1 px-3 min-h-11 rounded-xl bg-[var(--sage)] text-white text-xs font-medium disabled:opacity-60"
+                        >
+                          <BookUp className="w-3.5 h-3.5" /> Retirar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setLoanCopy(copy)}
+                        className="inline-flex items-center gap-1 px-3 min-h-11 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-medium"
+                      >
+                        <HandHeart className="w-3.5 h-3.5" /> Prestar a alguien
+                      </button>
+                    </>
                   )}
 
                   {(book.copies.length > 1 || book.has_ebook) && (
@@ -798,9 +872,7 @@ export function BookDetailPage() {
                   <select
                     value={copyCondition}
                     onChange={(e) =>
-                      setCopyCondition(
-                        e.target.value as 'nuevo' | 'bueno' | 'usado' | 'danado'
-                      )
+                      setCopyCondition(e.target.value as 'nuevo' | 'bueno' | 'usado' | 'danado')
                     }
                     className="px-2.5 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs"
                   >
@@ -876,9 +948,7 @@ export function BookDetailPage() {
                 >
                   <Star
                     className={`w-6 h-6 ${
-                      n <= rRating
-                        ? 'fill-amber-500 text-amber-500'
-                        : 'text-[var(--ink-muted)]/40'
+                      n <= rRating ? 'fill-amber-500 text-amber-500' : 'text-[var(--ink-muted)]/40'
                     }`}
                   />
                 </button>

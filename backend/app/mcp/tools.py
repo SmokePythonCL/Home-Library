@@ -26,6 +26,7 @@ from app.schemas import (
     BookUpdate,
     CopyCreate,
     CopyUpdate,
+    CheckoutCreate,
     LoanCreate,
     ReadingLogOut,
     ReadingLogUpsert,
@@ -152,10 +153,16 @@ async def get_stats(_args: NoArgs, db: AsyncSession, user: User) -> dict:
 class ListLoansArgs(ToolArgs):
     active_only: bool = Field(default=True, description="Solo préstamos sin devolver.")
     overdue_only: bool = Field(default=False, description="Solo préstamos vencidos.")
+    mine_only: bool = Field(default=False, description="Solo los libros que retiró el usuario conectado.")
 
 
 async def list_loans_tool(args: ListLoansArgs, db: AsyncSession, user: User) -> list[dict]:
-    rows = await loans.list_loans(active_only=args.active_only or args.overdue_only, _user=user, db=db)
+    rows = await loans.list_loans(
+        active_only=args.active_only or args.overdue_only,
+        mine=args.mine_only,
+        current_user=user,
+        db=db,
+    )
     if args.overdue_only:
         rows = [r for r in rows if r.is_overdue]
     return [r.model_dump(mode="json", exclude={"book_cover_path"}) for r in rows]
@@ -304,6 +311,17 @@ async def create_loan(args: CreateLoanArgs, db: AsyncSession, user: User) -> dic
     return loan.model_dump(mode="json", exclude={"book_cover_path"})
 
 
+class CheckoutArgs(ToolArgs):
+    copy_id: int = Field(description="ID del ejemplar (ver get_book → copies).")
+    due_date: date | None = None
+
+
+async def checkout_book(args: CheckoutArgs, db: AsyncSession, user: User) -> dict:
+    payload = CheckoutCreate(**args.model_dump())
+    loan = await loans.checkout(payload=payload, current_user=user, db=db)
+    return loan.model_dump(mode="json", exclude={"book_cover_path"})
+
+
 class ReturnLoanArgs(ToolArgs):
     loan_id: int
 
@@ -392,7 +410,8 @@ TOOLS: dict[str, Tool] = {
         Tool("update_book", "Corrige datos de la ficha de un libro. Solo cambia los campos enviados.", UpdateBookArgs, update_book, False),
         Tool("add_copy", "Agrega otro ejemplar físico de un libro existente.", AddCopyArgs, add_copy, False),
         Tool("update_copy", "Mueve un ejemplar de estantería o cambia su estado/propietario/notas.", UpdateCopyArgs, update_copy, False),
-        Tool("create_loan", "Registra el préstamo de un ejemplar a una persona.", CreateLoanArgs, create_loan, False),
+        Tool("create_loan", "Registra el préstamo de un ejemplar a otra persona. Si lo toma el propio usuario conectado, usa checkout_book.", CreateLoanArgs, create_loan, False),
+        Tool("checkout_book", "Retira un ejemplar a nombre del usuario conectado. Se devuelve con return_loan.", CheckoutArgs, checkout_book, False),
         Tool("return_loan", "Marca un préstamo como devuelto hoy.", ReturnLoanArgs, return_loan, False),
         Tool("set_reading_status", "Actualiza el estado de lectura, calificación o notas del usuario conectado para un libro. Los campos omitidos se conservan.", SetReadingStatusArgs, set_reading_status, False),
     ]

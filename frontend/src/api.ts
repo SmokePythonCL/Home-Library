@@ -31,6 +31,7 @@ import type {
   CategorizePreview,
   TagSuggestion,
 } from './types';
+import { timeoutSignal } from './utils/timeout';
 
 export class ApiError extends Error {
   status: number;
@@ -60,7 +61,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     });
     text = await res.text();
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'TimeoutError') {
+    // Older Safari rejects with a plain AbortError; the reason tells it was the timeout.
+    if ([err, init.signal?.reason].some((e) => (e as Error | undefined)?.name === 'TimeoutError')) {
       throw new Error('El servidor no respondió a tiempo. Intenta de nuevo.');
     }
     throw err;
@@ -193,7 +195,7 @@ export const api = {
     return request<PhotoExtractResponse>('/api/books/extract-photo', {
       method: 'POST',
       body: fd,
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+      signal: timeoutSignal(AI_TIMEOUT_MS),
     });
   },
   uploadTempCover: (file: File) => {
@@ -292,7 +294,7 @@ export const api = {
     request<CategorizePreview>('/api/tags/categorize', {
       method: 'POST',
       body: JSON.stringify({ include_tagged: includeTagged }),
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+      signal: timeoutSignal(AI_TIMEOUT_MS),
     }),
   applyCategorization: (body: {
     assignments: Pick<TagSuggestion, 'book_id' | 'tag_ids'>[];
@@ -355,7 +357,7 @@ export const api = {
     request<BookAssistResponse>('/api/books/assist', {
       method: 'POST',
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+      signal: timeoutSignal(AI_TIMEOUT_MS),
     }),
   backupStatus: () => request<BackupStatus>('/api/system/backup/status'),
   runBackup: () => request<BackupStatus>('/api/system/backup/run', { method: 'POST' }),

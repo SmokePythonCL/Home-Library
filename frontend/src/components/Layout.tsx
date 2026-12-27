@@ -56,12 +56,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--bg)] text-[var(--ink)]">
-      {/* Desktop Sidebar */}
-      <aside className="print:hidden hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-[var(--border)] bg-[var(--surface)]">
-        <div className="px-6 py-6 border-b border-[var(--border)]">
-          <Link to="/" className="flex items-center gap-3">
-            <img src="/icon.svg" alt="" className="w-9 h-9 rounded-xl shadow-sm" />
-            <div>
+      {/* Icon rail on tablets, full sidebar from lg */}
+      <aside className="print:hidden hidden md:flex md:w-22 lg:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-[var(--border)] bg-[var(--surface)]">
+        <div className="py-4 lg:px-6 lg:py-6 border-b border-[var(--border)]">
+          <Link
+            to="/"
+            aria-label="Librería Digital, ir al catálogo"
+            className="flex items-center justify-center lg:justify-start gap-3"
+          >
+            <img src="/icon.svg" alt="" className="w-10 h-10 lg:w-9 lg:h-9 rounded-xl" />
+            <div className="hidden lg:block">
               <h1 className="font-serif-editorial text-xl font-semibold leading-tight">
                 Librería Digital
               </h1>
@@ -70,21 +74,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </Link>
         </div>
 
-        <div className="px-3 pt-4">
+        <div className="px-2 lg:px-3 pt-3 lg:pt-4">
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--ink-muted)] hover:border-[var(--accent)]"
+            className="w-full min-h-11 flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-2.5 px-1 lg:px-3.5 py-2 rounded-xl lg:border border-[var(--border)] lg:bg-[var(--bg)] text-[11px] lg:text-sm font-medium lg:font-normal lg:text-[var(--ink-muted)] hover:border-[var(--accent)]"
           >
-            <Search className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-left">Buscar…</span>
-            <kbd className="text-[10px] px-1.5 py-0.5 rounded border border-[var(--border)] font-sans">
+            <Search className="w-5 h-5 lg:w-4 lg:h-4 shrink-0" />
+            <span className="lg:flex-1 text-left">
+              Buscar<span className="hidden lg:inline">…</span>
+            </span>
+            <kbd className="hidden lg:block pointer-coarse:hidden text-[10px] px-1.5 py-0.5 rounded border border-[var(--border)] font-sans">
               Ctrl K
             </kbd>
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-2 lg:px-3 py-2 lg:py-4 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.to);
@@ -92,23 +98,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.to}
                 to={item.to}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-11 flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-3 px-1 lg:px-3.5 py-2 rounded-xl text-[11px] lg:text-sm leading-tight font-medium transition-colors ${
                   active
-                    ? 'bg-[var(--accent)] text-white shadow-sm'
+                    ? 'bg-[var(--accent)] text-white'
                     : 'text-[var(--ink)] hover:bg-[var(--border)]/50'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <Icon className="w-5 h-5 lg:w-4 lg:h-4 shrink-0" />
+                <span className="text-center">{item.label}</span>
               </Link>
             );
           })}
         </nav>
 
         {user && (
-          <div className="p-4 border-t border-[var(--border)] text-xs text-[var(--ink-muted)]">
+          <div className="px-1.5 py-3 lg:p-4 border-t border-[var(--border)] text-[11px] lg:text-xs text-center lg:text-left text-[var(--ink-muted)] pb-safe">
             <div className="font-medium text-[var(--ink)] truncate">{user.display_name}</div>
-            <div className="capitalize">{user.role === 'admin' ? 'Administrador' : 'Miembro'}</div>
+            <div className="hidden lg:block">{user.role === 'admin' ? 'Administrador' : 'Miembro'}</div>
           </div>
         )}
       </aside>
@@ -139,7 +146,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">
+      <main className="flex-1 md:pl-22 lg:pl-64 print:pl-0 pb-24 md:pb-8 print:pb-0">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">{children}</div>
       </main>
 

@@ -202,14 +202,15 @@ export function CatalogPage() {
             <p className="text-xs sm:text-sm text-[var(--ink-muted)] mt-0.5">
               {stats.total_books} libros · {stats.total_copies} ejemplares
               {stats.total_ebooks > 0 ? ` · ${stats.total_ebooks} digitales` : ''} ·{' '}
-              {stats.active_loans} prestados · {stats.read_this_year} leídos este año
+              {stats.active_loans} {stats.active_loans === 1 ? 'prestado' : 'prestados'} ·{' '}
+              {stats.read_this_year} {stats.read_this_year === 1 ? 'leído' : 'leídos'} este año
             </p>
           )}
         </div>
-        <div className="hidden sm:flex items-center gap-2">
+        <div className="hidden sm:flex shrink-0 items-center gap-2">
           <Link
             to="/scan"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium shadow-sm transition-colors"
+            className="inline-flex items-center gap-2 min-h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium whitespace-nowrap transition-colors"
           >
             <Plus className="w-4 h-4" />
             Agregar libro
@@ -399,8 +400,8 @@ export function CatalogPage() {
               onChange={(e) =>
                 setSort(e.target.value as 'recent' | 'title_asc' | 'author_asc' | 'year_desc')
               }
-              className="w-full sm:w-auto px-3 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs sm:text-sm"
-              title="Ordenar catálogo"
+              className="w-full sm:w-auto min-h-11 px-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm"
+              aria-label="Ordenar catálogo"
             >
               <option value="recent">Más recientes</option>
               <option value="title_asc">Título A–Z</option>
@@ -411,7 +412,7 @@ export function CatalogPage() {
             <button
               type="button"
               onClick={() => setStatsOpen((v) => !v)}
-              className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+              className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-11 px-3.5 rounded-xl border text-sm whitespace-nowrap font-medium transition-colors ${
                 statsOpen
                   ? 'bg-[var(--sage-soft)] border-[var(--sage)] text-[var(--sage)]'
                   : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--accent)]'
@@ -427,7 +428,7 @@ export function CatalogPage() {
             <button
               type="button"
               onClick={() => setFiltersOpen((v) => !v)}
-              className={`relative flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              className={`relative flex-1 sm:flex-none justify-center min-h-11 px-3.5 rounded-xl border text-sm font-medium flex items-center gap-1.5 transition-colors ${
                 filtersOpen || activeFiltersCount > 0
                   ? 'bg-[var(--accent)]/10 border-[var(--accent)] text-[var(--accent)]'
                   : 'bg-[var(--surface)] border-[var(--border)]'
@@ -448,7 +449,7 @@ export function CatalogPage() {
                 setSelectionMode((v) => !v);
                 setSelectedIds([]);
               }}
-              className={`flex-1 sm:flex-none justify-center px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              className={`flex-1 sm:flex-none justify-center min-h-11 px-3 rounded-xl border text-sm font-medium flex items-center gap-1.5 transition-colors ${
                 selectionMode
                   ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
                   : 'bg-[var(--surface)] border-[var(--border)]'
@@ -463,24 +464,26 @@ export function CatalogPage() {
               <button
                 type="button"
                 onClick={() => setViewMode('grid')}
-                className={`p-2 rounded-lg ${
+                className={`w-10 h-10 flex items-center justify-center rounded-lg ${
                   viewMode === 'grid'
                     ? 'bg-[var(--surface-elevated)] shadow-xs'
                     : 'text-[var(--ink-muted)]'
                 }`}
-                title="Vista grilla"
+                aria-label="Ver como grilla"
+                aria-pressed={viewMode === 'grid'}
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`p-2 rounded-lg ${
+                className={`w-10 h-10 flex items-center justify-center rounded-lg ${
                   viewMode === 'list'
                     ? 'bg-[var(--surface-elevated)] shadow-xs'
                     : 'text-[var(--ink-muted)]'
                 }`}
-                title="Vista lista"
+                aria-label="Ver como lista"
+                aria-pressed={viewMode === 'list'}
               >
                 <List className="w-4 h-4" />
               </button>
@@ -492,8 +495,8 @@ export function CatalogPage() {
         <div className="inline-flex w-full sm:w-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
           {[
             { id: '', label: 'Todos' },
-            { id: 'physical', label: 'Solo físicos' },
-            { id: 'digital', label: 'Solo digitales' },
+            { id: 'physical', label: 'Físicos' },
+            { id: 'digital', label: 'Digitales' },
           ].map((opt) => {
             const active = formatFilter === opt.id;
             return (
@@ -506,7 +509,7 @@ export function CatalogPage() {
                     ebook_format: opt.id === 'physical' ? '' : ebookFormat,
                   })
                 }
-                className={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                className={`flex-1 sm:flex-none min-h-10 px-3.5 rounded-lg text-sm font-medium transition-colors ${
                   active
                     ? 'bg-[var(--accent)] text-white shadow-xs'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -716,7 +719,7 @@ export function CatalogPage() {
             Mostrando {books.length} de {total} libros
           </div>
           {viewMode === 'grid' ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(8.75rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
               {books.map((book) => (
                 <BookCard
                   key={book.id}

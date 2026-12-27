@@ -1,7 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
+// The legacy build brings most of the polyfills that older iPads need; ours adds the rest.
+import '../../polyfills';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import pdfWorkerUrl from './pdf.worker.ts?worker&url';
 import {
   READER_THEMES,
   type ReaderPrefs,

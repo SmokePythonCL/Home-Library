@@ -556,7 +556,7 @@ export function ScanPage() {
         >
           <Camera className="w-4 h-4 shrink-0" />
           <span className="sm:hidden">Foto</span>
-          <span className="hidden sm:inline">Foto (Sin ISBN)</span>
+          <span className="hidden sm:inline whitespace-nowrap">Foto, sin ISBN</span>
         </button>
         <button
           type="button"

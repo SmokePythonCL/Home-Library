@@ -57,11 +57,6 @@ function extractValidIsbn(raw: string): string | null {
   if (clean.length === 10 && isValidIsbn10(clean)) {
     return clean;
   }
-  // 10 digits embedded after leading zero from UPC-A? Check trailing 10 chars if valid ISBN-10
-  if (clean.length === 12 && clean.startsWith('0')) {
-    const tail10 = clean.slice(2);
-    if (isValidIsbn10(tail10)) return tail10;
-  }
   return null;
 }
 
@@ -80,6 +75,8 @@ function playBeep() {
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
+    // iOS only allows a few contexts at once: without closing them the beep stops after some scans.
+    osc.onended = () => void ctx.close();
     osc.stop(ctx.currentTime + 0.09);
   } catch {
     // ignore audio errors
@@ -157,7 +154,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     }
   }, []);
 
-  const configureTrack = useCallback(async (track: MediaStreamTrack) => {
+  const configureTrack = useCallback(async (track: MediaStreamTrack, isStale: () => boolean) => {
     trackRef.current = track;
     const caps = (track.getCapabilities ? track.getCapabilities() : {}) as Record<string, unknown>;
 
@@ -166,6 +163,7 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
       await track
         .applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] })
         .catch(() => {});
+      if (isStale()) return;
     }
 
     setTorchSupported(Boolean(caps.torch));
@@ -218,15 +216,18 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
 
         video.srcObject = stream;
         await video.play().catch(() => {});
+        // The lens changed meanwhile: the cleanup already stopped this stream.
+        if (cancelled) return;
         setMode('live');
         setEngineLabel('Cámara en vivo');
         void refreshCameraList();
         const track = stream.getVideoTracks()[0];
-        if (track) await configureTrack(track);
+        if (track) await configureTrack(track, () => cancelled);
+        if (cancelled) return;
 
         const { decodeVideoFrame } = detector ? { decodeVideoFrame: null } : await import('../utils/barcode');
         let attempt = 0;
-        let previous = '';
+        let previous = { code: '', at: 0 };
         const scan = async () => {
           if (cancelled) return;
           if (video.readyState >= 2 && video.videoWidth) {
@@ -235,9 +236,12 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
                 for (const c of await detector.detect(video)) handleCandidate(c.rawValue);
               } else if (decodeVideoFrame) {
                 const code = decodeVideoFrame(video, attempt++);
-                // Two equal readings: at a distance a single one can be wrong.
-                if (code && code === previous) handleCandidate(code);
-                if (code) previous = code;
+                if (code) {
+                  // Two equal readings close in time: at a distance a single one can be wrong.
+                  const now = Date.now();
+                  if (code === previous.code && now - previous.at < 1500) handleCandidate(code);
+                  previous = { code, at: now };
+                }
               }
             } catch {
               // ignore frame errors
@@ -271,6 +275,8 @@ export function IsbnScanner({ active, onDetect }: IsbnScannerProps) {
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      // iOS keeps the previous lens busy while a video element still points at it.
+      if (videoRef.current) videoRef.current.srcObject = null;
       if (stream) {
         stream.getTracks().forEach((t) => t.stop());
       }

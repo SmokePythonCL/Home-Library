@@ -45,6 +45,7 @@ function readLuminance(source: CanvasImageSource, region: Region, outWidth: numb
 }
 
 function decode(source: CanvasImageSource, region: Region, outWidth: number): string | null {
+  if (region.width < 1 || region.height < 1) return null;
   const image = readLuminance(source, region, outWidth);
   if (!image) return null;
   const luminance = new RGBLuminanceSource(image.gray, image.width, image.height);
